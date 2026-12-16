@@ -15,9 +15,10 @@ Journeys derived from `docs/PLAN.md` (the user's feature brief), implemented tes
 
 ## Coverage (statement, `go test ./internal/... -cover`)
 
-- `internal/store` 70.9% · `internal/snapshot` 81.5% · `internal/session` 68.6%
-- `internal/cli` 35.4% by unit tests (bundle limits/validation, export warning,
-  prune, doctor warnings, command splitting); the rest of CLI behavior is
+- `internal/store` 66.3% · `internal/snapshot` 82.2% · `internal/session` 68.6%
+- `internal/cli` 43.3% by unit tests (bundle limits/validation/completeness,
+  export warning, prune fail-closed + retention, lock, doctor warnings,
+  command splitting); the rest of CLI behavior is
   covered by the binary-level end-to-end test (`tests/`), which statement
   coverage does not instrument.
   The interactive TUI path (real terminal) is compile/vet-verified and falls
@@ -45,3 +46,19 @@ Each finding got a failing test first (RED), then the fix (GREEN):
 - Cross-compile (release matrix): windows/amd64, linux/amd64, linux/arm64,
   darwin/amd64, darwin/arm64 → all built (~4 MB binaries)
 - `scripts/demo.ps1` → exit 0 (record → timeline → rewind → fork → export → doctor)
+- `go test ./internal/snapshot/ -bench Capture -benchtime 5x` → 51.5 ms/op
+  (100 files x 4 KiB, i5-12450HX Windows; see README perf note)
+
+## Hardening round 2 (second external review)
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| R1 | Restore accepted protected paths from old/crafted manifests (`.env`, `.git/hooks/...`) | `ValidatePath` rejects `IsProtectedPath` (sensitive names + default-excluded segments at any depth); import's manifest validation uses the same gate. `.gitignore` deliberately not protected (present in every legit manifest; secret exclusion is code-enforced regardless) | `TestRestoreRejectsProtectedPaths`, `TestRestoreAllowsGitignorePath` |
+| R2 | Prune could delete everything when session references failed to load; prune vs live-run race | `referencedHashes` fails closed (load error or disk-vs-loaded run count mismatch or unreadable imported step → abort, nothing deleted); `.rewind/lock` mutual exclusion across run/restore/import/prune | `TestPruneAbortsOnCorruptStep`, `TestPruneAbortsOnUnreadableRunJSON`, `TestPruneRefusesWhenLocked`, `TestLockMutualExclusion`, `TestExecuteRunRefusesWhenLocked` |
+| R3 | `PutFile` hash-then-copy race could store bytes under a wrong hash | Single-pass: hash computed over the same streamed bytes written to the temp file | `TestPutFileHashMatchesStoredBytesUnderConcurrentEdit` (reproduced corruption on the old code) |
+| R4 | Import accepted bundles with missing blobs / inconsistent envelope / run.json | Completeness: every referenced blob must be in the bundle or local store; envelope step must match a staged step verbatim; step filenames/indexes consistent, no duplicates; run.json ID + command must match envelope | `TestImportRejectsMissingBlob`, `TestImportRejectsEnvelopeStepMismatch`, `TestImportRejectsRunJSONMismatch`, `TestImportAcceptsBlobAlreadyInLocalStore` |
+| R5 | No retention policy; re-hash cost unmeasured | `prune --older-than <dur|30d> [--keep-last N]` deletes aged runs (newest N always kept) before blob GC, `--dry-run` honored; `BenchmarkCapture` added and measured (~51 ms/poll for 100x4KiB), numbers in README | `TestPruneOlderThanRetention`, `BenchmarkCapture` |
+
+Residual (documented): a concurrent process swapping a directory for a symlink between
+restore's check and write (TOCTOU) remains outside the MVP threat model; polling cannot
+capture states that begin and end within one interval.

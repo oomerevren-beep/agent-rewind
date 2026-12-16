@@ -93,7 +93,8 @@ your code ──► agent process ──► files change on disk
 
 - **Content-addressable store:** identical file contents are stored once, whatever the step count. No git required, no commits, nothing leaves your machine.
 - **Manifests, not diffs:** each step stores the full path→hash map, so restoring any step is exact (added files removed, deleted files revived).
-- **Polling steps:** step granularity is `--interval` (default `1s`); each poll re-hashes file contents by streaming — deliberately no size+mtime cache, because a same-size edit whose mtime was preserved must not be missed. Unchanged contents are deduped in the store, so the repeated cost is hashing, not storage. States that begin and end entirely between two polls are not captured — lower `--interval` when that matters.
+- **Polling steps:** step granularity is `--interval` (default `1s`); each poll re-hashes file contents by streaming — deliberately no size+mtime cache, because a same-size edit whose mtime was preserved must not be missed. Unchanged contents are deduped in the store, so the repeated cost is hashing (single-pass: the hash covers the exact bytes stored), not storage. Measured ~50 ms per poll for a 100-file x 4 KiB tree on a mid-range laptop (`go test ./internal/snapshot/ -bench Capture`), scaling linearly with tracked bytes. States that begin and end entirely between two polls are not captured — lower `--interval` when that matters.
+- **Workspace lock:** runs, restores, imports and prune hold `.rewind/lock`, so a prune can't delete blobs an in-flight run hasn't manifested yet, and two recorders can't interleave one workspace.
 - **Bundles:** `export` packs a whole run — all step manifests, referenced blobs and the terminal log — into one `.tar.gz` (format `rewind-session/1`), and warns when sensitive-looking paths are included. `import` treats bundles as untrusted: compressed/uncompressed size and entry-count limits apply, everything is staged and fully validated (envelope, manifest paths, blob hashes) before anything reaches the store.
 
 Default exclusions: `.git`, `.rewind`, `node_modules`, `.venv`, `target`, `dist`, `build`, `__pycache__`, … — plus anything matched by lines in `.rewindignore` or `.gitignore` (gitignore-style, e.g. `*.log`; simplified matcher). Credential-looking files are **never captured**: `.env*` (except `.env.example`-style templates), `*.key`, `*.pem`, `*.p12`, `*.pfx`, `id_rsa`/`id_ed25519`/…, `.npmrc`, `.netrc`. Restores likewise never touch them. `rewind doctor` warns if an older capture contains such paths.
@@ -112,7 +113,7 @@ Default exclusions: `.git`, `.rewind`, `node_modules`, `.venv`, `target`, `dist`
 | `rewind export <step> [--out f]` | Shareable `.rewind.tar.gz` session bundle |
 | `rewind import <bundle>` | Verify + install a bundle's run and blobs |
 | `rewind init` / `rewind doctor` | Initialize `.rewind/` / verify store integrity (+ warnings) |
-| `rewind prune [--dry-run]` | Delete blobs no manifest references (store GC) |
+| `rewind prune [--dry-run] [--older-than 30d] [--keep-last 1]` | Delete old runs (retention) + blobs no manifest references; fails closed on unreadable session data |
 
 Run from your project root. Try the bundled demo (needs Go):
 

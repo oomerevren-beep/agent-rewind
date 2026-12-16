@@ -71,3 +71,14 @@ Adım kimliği: koşu scope'unda artan numara (`3`) veya global kısaltılabilir
   `.gitignore` desenleri de saygı görür. Export hassas yol içeriyorsa uyarır.
 - Bundle import boyut/adet sınırlarıyla staging alanında doğrulanır; doğrulanmadan store'a yazılmaz.
 - `rewind prune` referanssız blob'ları temizler; `rewind doctor` hassas geçmiş + kullanılmayan blob uyarır.
+
+## Sertleştirme tur 2 notları
+- Restore/import, eski veya crafted manifestlerdeki korumalı yolları (` .env`, `.git/**`,
+  default-excluded dizinler) `ValidatePath`+`IsProtectedPath` ile reddeder. `.gitignore` bilinçli
+  olarak korumalı değildir (her manifestte meşru olarak bulunur; hassas koruma kodla zorlanır).
+- `PutFile` tek-pass: hash, temp dosyaya yazılan byte'ların kendisinden hesaplanır (yarış yok).
+- Prune fail-closed: bozuk session verisi silmeyi durdurur. `--older-than` retention + `--keep-last`.
+- Workspace lock (`.rewind/lock`): run/restore/import/prune karşılıklı dışlanır.
+- Import tamlığı: manifestlerin referans verdiği tüm blob'lar pakette veya store'da olmalı;
+  zarf adımı staged adımla birebir eşleşmeli; `run.json` ID/komut tutarlı olmalı.
+- Performans: `BenchmarkCapture` 100 dosya×4KiB ≈ 51ms/poll (i5-12450HX) — doğruluk için bilinçli maliyet.
