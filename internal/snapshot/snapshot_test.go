@@ -275,6 +275,53 @@ func TestCaptureHonorsGitignore(t *testing.T) {
 	}
 }
 
+func TestRestoreRejectsProtectedPaths(t *testing.T) {
+	cases := []string{
+		".env",
+		"sub/.env.local",
+		".git/config",
+		".git/hooks/pre-commit",
+		"sub/.git/config",
+		"node_modules/pkg/index.js",
+		"certs/server.pem",
+		"id_rsa",
+	}
+	for _, p := range cases {
+		root := t.TempDir()
+		st := store.New(filepath.Join(root, ".rewind", "store"))
+		// current on-disk content at the protected path must survive untouched
+		full := filepath.Join(root, filepath.FromSlash(p))
+		os.MkdirAll(filepath.Dir(full), 0o755)
+		os.WriteFile(full, []byte("current"), 0o644)
+		h, _ := st.Put([]byte("stale-from-old-capture"))
+		m := Manifest{Files: map[string]Entry{p: {Hash: h, Size: 21, Mode: 0o644}}}
+		if err := Restore(root, st, m); err == nil {
+			t.Fatalf("%s: restore must reject protected path", p)
+		}
+		b, _ := os.ReadFile(full)
+		if string(b) != "current" {
+			t.Fatalf("%s: protected file was overwritten (now %q)", p, b)
+		}
+	}
+}
+
+// .gitignore appears in nearly every legitimate manifest; it must remain
+// restorable (sensitive-file protection is enforced in code, not via it).
+func TestRestoreAllowsGitignorePath(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, ".gitignore", "old-rules\n")
+	m1, _ := Capture(root, st, nil)
+	write(t, root, ".gitignore", "new-rules\n")
+	if err := Restore(root, st, m1); err != nil {
+		t.Fatalf("restore containing .gitignore must succeed: %v", err)
+	}
+	b, _ := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if string(b) != "old-rules\n" {
+		t.Fatalf(".gitignore = %q, want old-rules", b)
+	}
+}
+
 func TestRestoreRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
 	st := store.New(filepath.Join(root, ".rewind", "store"))

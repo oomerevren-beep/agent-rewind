@@ -233,7 +233,31 @@ func Diff(a, b Manifest) DiffResult {
 	return d
 }
 
-// ValidatePath rejects manifest paths that could escape the tree.
+// IsProtectedPath reports whether a manifest path must never be written by
+// restore (or accepted from an imported bundle), even though it may appear
+// in an old or crafted manifest: sensitive files (.env, keys, …) and
+// anything under a default-excluded directory (.git/, .rewind/,
+// node_modules/, … at any depth). New captures never produce these paths;
+// only pre-hardening sessions or malicious bundles can.
+//
+// Deliberately NOT protected: .gitignore/.rewindignore. Nearly every
+// manifest legitimately contains them, and the sensitive-file exclusion is
+// enforced in code regardless of their contents, so restoring them cannot
+// weaken secret protection.
+func IsProtectedPath(relSlash string) bool {
+	if IsSensitivePath(relSlash) {
+		return true
+	}
+	for _, seg := range strings.Split(relSlash, "/") {
+		if DefaultExcludeDirs[seg] {
+			return true
+		}
+	}
+	return false
+}
+
+// ValidatePath rejects manifest paths that could escape the tree or target
+// protected locations.
 func ValidatePath(relSlash string) error {
 	if relSlash == "" || relSlash == "." {
 		return fmt.Errorf("empty path")
@@ -252,6 +276,9 @@ func ValidatePath(relSlash string) error {
 	}
 	if relSlash == ".rewind" || strings.HasPrefix(relSlash, ".rewind/") {
 		return fmt.Errorf("path %q collides with the .rewind store", relSlash)
+	}
+	if IsProtectedPath(relSlash) {
+		return fmt.Errorf("path %q is protected (sensitive or excluded location) and must not be restored", relSlash)
 	}
 	return nil
 }
