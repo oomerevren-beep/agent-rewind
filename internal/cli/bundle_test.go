@@ -60,9 +60,13 @@ func envelope(t *testing.T, runID string) []byte {
 	return b
 }
 
-func runJSON(t *testing.T, runID string) []byte {
+func runJSON(t *testing.T, runID string, command ...[]string) []byte {
 	t.Helper()
-	b, _ := json.Marshal(session.Run{ID: runID, Command: []string{"x"}, StartedAt: time.Now()})
+	cmd := []string{"x"}
+	if len(command) > 0 {
+		cmd = command[0]
+	}
+	b, _ := json.Marshal(session.Run{ID: runID, Command: cmd, StartedAt: time.Now()})
 	return b
 }
 
@@ -99,7 +103,7 @@ func TestImportRejectsMissingBlob(t *testing.T) {
 		Manifest: snapshot.Manifest{Version: 1, Files: files}}
 	bundle := makeBundle(t, []zipEntry{
 		{"rewind-session.json", envelopeFor(t, run, step)},
-		{"runs/runmiss1/run.json", runJSON(t, "runmiss1")},
+		{"runs/runmiss1/run.json", runJSON(t, "runmiss1", run.Command)},
 		{"runs/runmiss1/steps/0001.json", stepJSON(t, "runmiss1", 1, files)},
 		{"blobs/" + presentHash[:2] + "/" + presentHash, []byte(present)},
 	})
@@ -126,7 +130,7 @@ func TestImportRejectsEnvelopeStepMismatch(t *testing.T) {
 		Manifest: snapshot.Manifest{Version: 1, Files: map[string]snapshot.Entry{}}}
 	bundle := makeBundle(t, []zipEntry{
 		{"rewind-session.json", envelopeFor(t, run, step7)},
-		{"runs/runenvm1/run.json", runJSON(t, "runenvm1")},
+		{"runs/runenvm1/run.json", runJSON(t, "runenvm1", run.Command)},
 		{"runs/runenvm1/steps/0001.json", stepJSON(t, "runenvm1", 1, map[string]snapshot.Entry{})},
 	})
 	var out, errBuf bytes.Buffer
@@ -143,7 +147,7 @@ func TestImportRejectsRunJSONMismatch(t *testing.T) {
 		Manifest: snapshot.Manifest{Version: 1, Files: map[string]snapshot.Entry{}}}
 	bundle := makeBundle(t, []zipEntry{
 		{"rewind-session.json", envelopeFor(t, run, step)},
-		{"runs/runx1/run.json", runJSON(t, "otherrun9")}, // ID disagrees with envelope/dir
+		{"runs/runx1/run.json", runJSON(t, "otherrun9", run.Command)}, // ID disagrees with envelope/dir
 		{"runs/runx1/steps/0001.json", stepJSON(t, "runx1", 1, map[string]snapshot.Entry{})},
 	})
 	var out, errBuf bytes.Buffer
@@ -168,7 +172,7 @@ func TestImportAcceptsBlobAlreadyInLocalStore(t *testing.T) {
 	// bundle deliberately contains NO blob entries: the local store has it
 	bundle := makeBundle(t, []zipEntry{
 		{"rewind-session.json", envelopeFor(t, run, step)},
-		{"runs/runlocal1/run.json", runJSON(t, "runlocal1")},
+		{"runs/runlocal1/run.json", runJSON(t, "runlocal1", run.Command)},
 		{"runs/runlocal1/steps/0001.json", stepJSON(t, "runlocal1", 1, files)},
 	})
 	out.Reset()
@@ -265,7 +269,7 @@ func TestImportRejectsBackslashAndIgnoredManifestPaths(t *testing.T) {
 		Manifest: snapshot.Manifest{Version: 1, Files: files}}
 	bundle := makeBundle(t, []zipEntry{
 		{"rewind-session.json", envelopeFor(t, run, step)},
-		{"runs/runbs1/run.json", runJSON(t, "runbs1")},
+		{"runs/runbs1/run.json", runJSON(t, "runbs1", run.Command)},
 		{"runs/runbs1/steps/0001.json", stepJSON(t, "runbs1", 1, files)},
 		{"blobs/" + bsHash[:2] + "/" + bsHash, []byte("hook-content")},
 	})
@@ -285,7 +289,7 @@ func TestImportRejectsBackslashAndIgnoredManifestPaths(t *testing.T) {
 		Manifest: snapshot.Manifest{Version: 1, Files: files2}}
 	bundle2 := makeBundle(t, []zipEntry{
 		{"rewind-session.json", envelopeFor(t, run2, step2)},
-		{"runs/runign1/run.json", runJSON(t, "runign1")},
+		{"runs/runign1/run.json", runJSON(t, "runign1", run2.Command)},
 		{"runs/runign1/steps/0001.json", stepJSON(t, "runign1", 1, files2)},
 		{"blobs/" + igHash[:2] + "/" + igHash, []byte("ignored-content")},
 	})
