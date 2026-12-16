@@ -62,6 +62,14 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 		opts.Stdin = os.Stdin
 	}
 
+	// Hold the workspace lock for the whole run: prune/restore/import must
+	// not race a live recorder (e.g. deleting blobs not yet manifested).
+	lk, err := acquireLock(rwDir)
+	if err != nil {
+		return session.Run{}, 2, err
+	}
+	defer lk.Release()
+
 	run := session.Run{
 		ID: session.NewRunID(), Name: opts.Name, Command: command,
 		StartedAt: time.Now(), ParentStep: opts.ParentStep,

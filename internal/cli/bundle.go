@@ -219,6 +219,12 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 	}
 	defer gr.Close()
 
+	lk, err := acquireLock(e.rwDir)
+	if err != nil {
+		return err
+	}
+	defer lk.Release()
+
 	// Phase 1: stream into a staging area under .rewind/imports/, enforcing
 	// limits. Nothing is written to the store or runs/ in this phase, so a
 	// rejected bundle leaves no partial state behind (staging is removed).

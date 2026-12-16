@@ -34,7 +34,7 @@ Usage:
   rewind import <file.rewind.tar.gz>                            import a bundle
   rewind init                                                   create .rewind/ in this directory
   rewind doctor                                                 verify store integrity
-  rewind prune [--dry-run]                                      delete unreferenced blobs
+  rewind prune [--dry-run] [--older-than 30d] [--keep-last 1]   delete old runs + unreferenced blobs
   rewind version
 
 Steps are addressed as:  3            (step 3 of the latest run)
@@ -155,17 +155,19 @@ func (e env) init(stdout, stderr io.Writer) error {
 
 // parseFlagArgs splits [--name v] [--interval d] [--out f] [--yes] [--] [rest...]
 type flagArgs struct {
-	name     string
-	interval time.Duration
-	out      string
-	yes      bool
-	dryRun   bool
-	rest     []string
-	afterDD  []string
+	name      string
+	interval  time.Duration
+	out       string
+	yes       bool
+	dryRun    bool
+	olderThan string
+	keepLast  int
+	rest      []string
+	afterDD   []string
 }
 
 func parseFlags(args []string) flagArgs {
-	f := flagArgs{interval: time.Second}
+	f := flagArgs{interval: time.Second, keepLast: 1}
 	i := 0
 	for i < len(args) {
 		a := args[i]
@@ -178,6 +180,22 @@ func parseFlags(args []string) flagArgs {
 			i++
 		case a == "--dry-run":
 			f.dryRun = true
+			i++
+		case a == "--older-than" && i+1 < len(args):
+			f.olderThan = args[i+1]
+			i += 2
+		case strings.HasPrefix(a, "--older-than="):
+			f.olderThan = strings.TrimPrefix(a, "--older-than=")
+			i++
+		case a == "--keep-last" && i+1 < len(args):
+			if n, err := strconv.Atoi(args[i+1]); err == nil {
+				f.keepLast = n
+			}
+			i += 2
+		case strings.HasPrefix(a, "--keep-last="):
+			if n, err := strconv.Atoi(strings.TrimPrefix(a, "--keep-last=")); err == nil {
+				f.keepLast = n
+			}
 			i++
 		case a == "--name" && i+1 < len(args):
 			f.name = args[i+1]
@@ -408,6 +426,11 @@ func (e env) gotoRef(ref string, yes bool, stdin io.Reader, stdout, stderr io.Wr
 // restoreWithBackup snapshots the current tree as an undoable run, then
 // restores the target step's manifest.
 func (e env) restoreWithBackup(runs []session.Run, target session.Step, ref string) error {
+	lk, err := acquireLock(e.rwDir)
+	if err != nil {
+		return err
+	}
+	defer lk.Release()
 	cur, err := snapshot.Capture(e.root, e.st, &target.Manifest)
 	if err != nil {
 		return err
