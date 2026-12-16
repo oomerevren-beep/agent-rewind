@@ -3,19 +3,20 @@ package cli
 import (
 	"archive/tar"
 	"compress/gzip"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/oomerevren-beep/agent-rewind/internal/session"
+	"github.com/oomerevren-beep/agent-rewind/internal/snapshot"
+	"github.com/oomerevren-beep/agent-rewind/internal/store"
 )
 
 // Bundle format (tar.gz), shareable as a single file (e.g. attached to a PR):
@@ -25,6 +26,12 @@ import (
 //	runs/<runID>/steps/NNNN.json every step manifest of that run
 //	runs/<runID>/output.log      captured terminal output (if any)
 //	blobs/<hh>/<sha256>          union of blobs referenced by those manifests
+//
+// A bundle therefore contains the run's commands and terminal output too —
+// review it before sharing (export warns when sensitive-looking paths are
+// included). Import treats bundles as untrusted: size/count limits apply,
+// everything is staged and fully validated before anything is committed
+// to the store or installed as a run.
 
 type bundleMeta struct {
 	Format     string       `json:"format"`
@@ -34,6 +41,21 @@ type bundleMeta struct {
 }
 
 const bundleFormat = "rewind-session/1"
+
+// Import resource limits. Vars (not consts) so tests can shrink them.
+var (
+	maxBundleCompressedBytes int64 = 256 << 20 // compressed archive size
+	maxBundleEntryBytes      int64 = 512 << 20 // per tar entry, uncompressed
+	maxBundleTotalBytes      int64 = 1 << 30   // total uncompressed (gzip-bomb guard)
+	maxBundleEntries         int   = 20000
+	maxEnvelopeBytes         int64 = 1 << 20
+)
+
+var validRunIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+
+func validRunID(id string) bool {
+	return validRunIDRe.MatchString(id) && !strings.Contains(id, "..")
+}
 
 func (e env) cmdExport(args []string, stdout io.Writer) error {
 	f := parseFlags(args)
@@ -48,6 +70,27 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// Warn (but allow) when the bundle would carry sensitive-looking files:
+	// captures made before today's defaults, or imported sessions. The
+	// bundle also embeds this run's terminal output, which may itself
+	// contain secrets printed by the agent.
+	sensitive := map[string]bool{}
+	for _, s := range run.Steps {
+		for p := range s.Manifest.Files {
+			if snapshot.IsSensitivePath(p) {
+				sensitive[p] = true
+			}
+		}
+	}
+	if len(sensitive) > 0 {
+		names := make([]string, 0, len(sensitive))
+		for p := range sensitive {
+			names = append(names, p)
+		}
+		sort.Strings(names)
+		fmt.Fprintf(stdout, "warning: this bundle will contain files that look sensitive (%s) plus the captured terminal output, which may include secrets. Review before sharing.\n", strings.Join(names, ", "))
+	}
+
 	out := f.out
 	if out == "" {
 		out = fmt.Sprintf("rewind-%s.tar.gz", session.DisplayID(runs, step))
@@ -124,6 +167,31 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 	return nil
 }
 
+// copyLimited copies at most limit+1 bytes and reports overflow as an error,
+// so an oversized entry is detected without unbounded memory use.
+func copyLimited(dst io.Writer, src io.Reader, limit int64, what string) (int64, error) {
+	n, err := io.Copy(dst, io.LimitReader(src, limit+1))
+	if err != nil {
+		return n, err
+	}
+	if n > limit {
+		return n, fmt.Errorf("%s exceeds limit of %d bytes", what, limit)
+	}
+	return n, nil
+}
+
+func validateManifest(m snapshot.Manifest, where string) error {
+	for p, en := range m.Files {
+		if err := snapshot.ValidatePath(p); err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
+		if !store.ValidHash(en.Hash) {
+			return fmt.Errorf("%s: invalid blob hash for %q", where, p)
+		}
+	}
+	return nil
+}
+
 func (e env) cmdImport(args []string, stdout io.Writer) error {
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
@@ -132,6 +200,13 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 	p := f.rest[0]
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(e.root, p)
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return err
+	}
+	if info.Size() > maxBundleCompressedBytes {
+		return fmt.Errorf("bundle too large: %d bytes (limit %d)", info.Size(), maxBundleCompressedBytes)
 	}
 	fh, err := os.Open(p)
 	if err != nil {
@@ -142,14 +217,25 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("not a gzip file: %w", err)
 	}
+	defer gr.Close()
+
+	// Phase 1: stream into a staging area under .rewind/imports/, enforcing
+	// limits. Nothing is written to the store or runs/ in this phase, so a
+	// rejected bundle leaves no partial state behind (staging is removed).
+	importsDir := filepath.Join(e.rwDir, "imports")
+	if err := os.MkdirAll(importsDir, 0o755); err != nil {
+		return err
+	}
+	staging, err := os.MkdirTemp(importsDir, ".staging-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(staging)
+
 	tr := tar.NewReader(gr)
-
-	importDir := filepath.Join(e.rwDir, "imports", time.Now().Format("20060102-150405"))
-	blobCount := 0
-	var meta bundleMeta
-	haveMeta := false
-	var runFiles []string // relative paths installed under imports/<ts>/
-
+	var total int64
+	entries := 0
+	blobFiles := []string{} // staged paths, relative to staging
 	for {
 		hdr, err := tr.Next()
 		if err == io.EOF {
@@ -158,8 +244,11 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
+		entries++
+		if entries > maxBundleEntries {
+			return fmt.Errorf("bundle has more than %d entries", maxBundleEntries)
+		}
 		name := path.Clean(hdr.Name)
-		// Reject traversal/absolute/unknown entries outright.
 		if strings.HasPrefix(name, "..") || path.IsAbs(name) || strings.Contains(name, ":") {
 			return fmt.Errorf("unsafe bundle entry %q", hdr.Name)
 		}
@@ -167,82 +256,109 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 		if !allowed {
 			return fmt.Errorf("unexpected bundle entry %q", hdr.Name)
 		}
-		data, err := io.ReadAll(tr)
-		if err != nil {
-			return err
-		}
-		if strings.HasPrefix(name, "blobs/") {
-			base := path.Base(name)
-			sum := sha256.Sum256(data)
-			if hex.EncodeToString(sum[:]) != base {
-				return fmt.Errorf("blob %s does not match its content hash", base)
-			}
-			if _, err := e.st.Put(data); err != nil {
-				return err
-			}
-			blobCount++
-			continue
-		}
+		limit := maxBundleEntryBytes
 		if name == "rewind-session.json" {
-			if err := json.Unmarshal(data, &meta); err != nil {
-				return fmt.Errorf("bad bundle envelope: %w", err)
-			}
-			if meta.Format != bundleFormat {
-				return fmt.Errorf("unsupported bundle format %q", meta.Format)
-			}
-			haveMeta = true
+			limit = maxEnvelopeBytes
 		}
-		// runs/ entries (and envelope copy) land under imports/<ts>/
-		dest := filepath.Join(importDir, filepath.FromSlash(name))
+		dest := filepath.Join(staging, filepath.FromSlash(name))
+		if !strings.HasPrefix(dest, staging+string(filepath.Separator)) {
+			return fmt.Errorf("unsafe bundle entry %q", hdr.Name)
+		}
 		if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(dest, data, 0o644); err != nil {
+		out, err := os.Create(dest)
+		if err != nil {
 			return err
 		}
-		runFiles = append(runFiles, name)
-	}
-	if !haveMeta {
-		return fmt.Errorf("bundle has no rewind-session.json envelope")
-	}
-	// Install the run into .rewind/runs/ when its id is new, so it shows in
-	// `rewind list` and can be rewound to immediately.
-	runID := meta.Run.ID
-	dstRun := filepath.Join(e.rwDir, "runs", runID)
-	installed := false
-	if _, err := os.Stat(dstRun); os.IsNotExist(err) {
-		srcRun := filepath.Join(importDir, "runs", runID)
-		if _, err := os.Stat(srcRun); err == nil {
-			if err := copyDir(srcRun, dstRun); err != nil {
-				return err
-			}
-			installed = true
+		n, cerr := copyLimited(out, tr, limit, "entry "+name)
+		out.Close()
+		if cerr != nil {
+			return cerr
+		}
+		total += n
+		if total > maxBundleTotalBytes {
+			return fmt.Errorf("bundle uncompressed size exceeds limit of %d bytes", maxBundleTotalBytes)
+		}
+		if strings.HasPrefix(name, "blobs/") {
+			blobFiles = append(blobFiles, dest)
 		}
 	}
+
+	// Phase 2: validate the staged bundle completely before committing.
+	envBytes, err := os.ReadFile(filepath.Join(staging, "rewind-session.json"))
+	if err != nil {
+		return fmt.Errorf("bundle has no rewind-session.json envelope")
+	}
+	var meta bundleMeta
+	if err := json.Unmarshal(envBytes, &meta); err != nil {
+		return fmt.Errorf("bad bundle envelope: %w", err)
+	}
+	if meta.Format != bundleFormat {
+		return fmt.Errorf("unsupported bundle format %q", meta.Format)
+	}
+	if !validRunID(meta.Run.ID) {
+		return fmt.Errorf("invalid run id %q in bundle", meta.Run.ID)
+	}
+	if err := validateManifest(meta.Step.Manifest, "exported step"); err != nil {
+		return err
+	}
+	stagedRun := filepath.Join(staging, "runs", meta.Run.ID)
+	if _, err := os.Stat(filepath.Join(stagedRun, "run.json")); err != nil {
+		return fmt.Errorf("bundle is missing runs/%s/run.json", meta.Run.ID)
+	}
+	stepFiles, _ := filepath.Glob(filepath.Join(stagedRun, "steps", "*.json"))
+	for _, sf := range stepFiles {
+		b, err := os.ReadFile(sf)
+		if err != nil {
+			return err
+		}
+		var s session.Step
+		if err := json.Unmarshal(b, &s); err != nil {
+			return fmt.Errorf("bad step file %s: %w", filepath.Base(sf), err)
+		}
+		if err := validateManifest(s.Manifest, "step "+filepath.Base(sf)); err != nil {
+			return err
+		}
+	}
+	for _, bf := range blobFiles {
+		base := filepath.Base(bf)
+		if !store.ValidHash(base) {
+			return fmt.Errorf("invalid blob name %q", base)
+		}
+		actual, err := store.HashFile(bf)
+		if err != nil {
+			return err
+		}
+		if actual != base {
+			return fmt.Errorf("blob %s does not match its content hash", base)
+		}
+	}
+
+	// Phase 3: commit — blobs into the content-addressable store (deduped),
+	// then the run directory via rename when its id is new.
+	for _, bf := range blobFiles {
+		if _, err := e.st.PutFile(bf); err != nil {
+			return err
+		}
+	}
+	dstRun := filepath.Join(e.rwDir, "runs", meta.Run.ID)
+	installed := false
+	if _, err := os.Stat(dstRun); os.IsNotExist(err) {
+		if err := os.MkdirAll(filepath.Dir(dstRun), 0o755); err != nil {
+			return err
+		}
+		if err := os.Rename(stagedRun, dstRun); err != nil {
+			return fmt.Errorf("installing run: %w", err)
+		}
+		installed = true
+	}
 	fmt.Fprintf(stdout, "imported bundle: run %s, exported step %s (index %d), %d blobs verified\n",
-		runID, meta.Step.ID(), meta.Step.Index, blobCount)
+		meta.Run.ID, meta.Step.ID(), meta.Step.Index, len(blobFiles))
 	if installed {
 		fmt.Fprintf(stdout, "run installed — see it with `rewind list`, jump with `rewind %s --yes`\n", meta.Step.ID())
 	} else {
-		fmt.Fprintf(stdout, "run already present locally; extracted copy kept at %s\n", importDir)
+		fmt.Fprintf(stdout, "run already present locally; blobs merged into the store\n")
 	}
 	return nil
-}
-
-func copyDir(src, dst string) error {
-	return filepath.Walk(src, func(p string, info os.FileInfo, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(src, p)
-		target := filepath.Join(dst, rel)
-		if info.IsDir() {
-			return os.MkdirAll(target, 0o755)
-		}
-		b, err := os.ReadFile(p)
-		if err != nil {
-			return err
-		}
-		return os.WriteFile(target, b, info.Mode())
-	})
 }
