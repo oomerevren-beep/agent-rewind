@@ -68,6 +68,31 @@ func TestSaveLoadAndResolve(t *testing.T) {
 	}
 }
 
+func TestResolveDisplayID(t *testing.T) {
+	mk := func(id string, started time.Time, steps int) Run {
+		r := Run{ID: id, Command: []string{"x"}, StartedAt: started}
+		for i := 1; i <= steps; i++ {
+			r.Steps = append(r.Steps, Step{RunID: id, Index: i, CreatedAt: started,
+				Manifest: snapshot.Manifest{Files: map[string]snapshot.Entry{}}})
+		}
+		return r
+	}
+	runs := []Run{
+		mk("20260101-100000-aaaa01", time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC), 1),
+		mk("20260101-110000-bbbb02", time.Date(2026, 1, 1, 11, 0, 0, 0, time.UTC), 2),
+	}
+	run, step, err := ResolveStep(runs, "r2s2")
+	if err != nil || run.ID != "20260101-110000-bbbb02" || step.Index != 2 {
+		t.Fatalf("r2s2: run=%s step=%+v err=%v", run.ID, step, err)
+	}
+	if got := DisplayID(runs, runs[1].Steps[0]); got != "r2s1" {
+		t.Fatalf("DisplayID = %s, want r2s1", got)
+	}
+	if _, _, err := ResolveStep(runs, "r9s1"); err == nil {
+		t.Fatal("r9s1 must error")
+	}
+}
+
 func TestStepIDFormat(t *testing.T) {
 	s := Step{RunID: "r2", Index: 3}
 	if s.ID() != "r2s3" {

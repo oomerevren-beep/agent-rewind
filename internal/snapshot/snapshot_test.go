@@ -45,7 +45,7 @@ func TestCaptureAndDiff(t *testing.T) {
 	os.Remove(filepath.Join(root, "sub", "b.txt"))
 	write(t, root, "c.txt", "new")
 
-	m2, err := Capture(root, st, m1)
+	m2, err := Capture(root, st, &m1)
 	if err != nil {
 		t.Fatal(err)
 	}
