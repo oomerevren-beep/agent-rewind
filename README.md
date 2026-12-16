@@ -61,17 +61,22 @@ rewind run --interval 500ms -- codex "…"     # finer step granularity
 rewind run -- ./your-build-script.sh         # works for plain commands too
 
 rewind timeline                              # see every step of every run
+rewind diff r1s1 r1s4                       # compare recorded steps by file
+rewind plan r1s2                            # preview the exact rewind file list
 rewind show 3                                # what changed at step 3 (+ terminal log tail)
 rewind 2 --yes                               # restore the workspace to step 2
 rewind fork 2 -- aider --model ollama/gpt-oss   # …or continue from step 2 differently
 rewind ui                                    # interactive timeline picker (TUI)
 
 rewind export 2                              # -> rewind-r1s2.tar.gz, shareable
+rewind export 4 --from 2 --no-log            # share steps 2–4 without terminal output
+rewind export 4 --step-only --no-log         # share only step 4, without terminal output
+rewind export 4 --step-only --no-log --redact-command --redact-name --exclude '*.local'
 rewind import rewind-r1s2.tar.gz             # on another machine / in a PR review
 rewind doctor                                # verify the store's integrity
 ```
 
-**Safe by construction:** every rewind first auto-saves the current workspace as a backup run, so rewinding is itself rewindable. `rewind r2s1 --yes` undoes your last rewind.
+**Safe by construction:** every rewind first auto-saves the current workspace as a backup run, shows the files it will remove, replace, or restore, and records a recovery journal before changing files. If the process is interrupted, the next rewind command returns the workspace to its pre-restore state. `rewind r2s1 --yes` undoes a completed rewind; `rewind 2 --dry-run` or `rewind plan 2` shows the plan without changing the workspace.
 
 Steps are addressed three ways: `3` (step 3 of the latest run), `r2s3` (step 3 of run 2), or a full/prefix step id shown by `rewind list`.
 
@@ -92,12 +97,12 @@ your code ──► agent process ──► files change on disk
 ```
 
 - **Content-addressable store:** identical file contents are stored once, whatever the step count. No git required, no commits, nothing leaves your machine.
-- **Manifests, not diffs:** each step stores the full path→hash map, so restoring any step is exact (added files removed, deleted files revived).
+- **Manifests, not diffs:** each step stores the full path→hash map and the ignore rules active when it was captured, so restoring any step is exact (added files removed, deleted files revived) while files ignored at that point stay untouched.
 - **Polling steps:** step granularity is `--interval` (default `1s`); each poll re-hashes file contents by streaming — deliberately no size+mtime cache, because a same-size edit whose mtime was preserved must not be missed. Unchanged contents are deduped in the store, so the repeated cost is hashing (single-pass: the hash covers the exact bytes stored), not storage. Measured ~50 ms per poll for a 100-file x 4 KiB tree on a mid-range laptop (`go test ./internal/snapshot/ -bench Capture`), scaling linearly with tracked bytes. States that begin and end entirely between two polls are not captured — lower `--interval` when that matters.
 - **Workspace lock:** runs, restores, imports and prune hold `.rewind/lock`, so a prune can't delete blobs an in-flight run hasn't manifested yet, and two recorders can't interleave one workspace.
-- **Bundles:** `export` packs a whole run — all step manifests, referenced blobs and the terminal log — into one `.tar.gz` (format `rewind-session/1`), and warns when sensitive-looking paths are included or blob contents, the terminal output, or the command line look like credential material (warnings name paths only — matched secrets are never printed; `rewind doctor` runs the same heuristic scan). `import` treats bundles as untrusted: compressed/uncompressed size and entry-count limits apply, everything is staged and fully validated (envelope, manifest paths, blob hashes) before anything reaches the store.
+- **Bundles:** `export` packs a run or a selected step range — manifests, referenced blobs and (unless `--no-log` is set) the terminal log — into one `.tar.gz` (format `rewind-session/1`). `--step-only` exports just the chosen snapshot; repeated `--exclude` patterns omit paths from every included snapshot and mark matching local files to be preserved during restore; `--redact-command` and `--redact-name` replace those metadata fields with placeholders. It warns when sensitive-looking paths or known credential shapes appear in file contents, terminal output, the command, or the run name. Warnings name locations only; matched secret text is never printed. This scan is a heuristic, not full secret detection. `import` treats bundles as untrusted: compressed/uncompressed size and entry-count limits apply, everything is staged and fully validated (envelope, manifest paths, blob hashes) before anything reaches the store.
 
-Default exclusions: `.git`, `.rewind`, `node_modules`, `.venv`, `target`, `dist`, `build`, `__pycache__`, … — plus anything matched by lines in `.rewindignore` or `.gitignore` (gitignore-style, e.g. `*.log`; simplified matcher). Credential-looking files are **never captured**: `.env*` (except `.env.example`-style templates), `*.key`, `*.pem`, `*.p12`, `*.pfx`, `id_rsa`/`id_ed25519`/…, `.npmrc`, `.netrc`. Restores and imports likewise reject them — plus any path your own `.gitignore`/`.rewindignore` matches, and any backslash-separated path (the Windows separator must not smuggle past the `/`-based checks). Credential-home directories (`.aws`, `.ssh`, `.kube`, `.docker`, `.gnupg`) and names like `credentials`/`kubeconfig` are excluded wholesale. `rewind doctor` warns if an older capture contains such paths.
+Default exclusions: `.git`, `.rewind`, `node_modules`, `.venv`, `target`, `dist`, `build`, `__pycache__`, … — plus root-level patterns in `.rewindignore` and `.gitignore`. The matcher supports ordered negation, directory rules, and `**` path segments; nested `.gitignore` files and escaped trailing spaces are not supported yet. Credential-looking files are **never captured**: `.env*` (except `.env.example`-style templates), `*.key`, `*.pem`, `*.p12`, `*.pfx`, `id_rsa`/`id_ed25519`/…, `.npmrc`, `.netrc`. Restores and imports likewise reject them — plus any path your own `.gitignore`/`.rewindignore` matches, and any backslash-separated path (the Windows separator must not smuggle past the `/`-based checks). Credential-home directories (`.aws`, `.ssh`, `.kube`, `.docker`, `.gnupg`) and names like `credentials`/`kubeconfig` are excluded wholesale. `rewind doctor` warns if an older capture contains such paths.
 
 ## Commands
 
@@ -106,11 +111,13 @@ Default exclusions: `.git`, `.rewind`, `node_modules`, `.venv`, `target`, `dist`
 | `rewind run [--interval 1s] [--name N] -- <cmd...>` | Wrap a command; record steps + output live |
 | `rewind list` | Runs overview (ids, step counts, exit codes, fork parents) |
 | `rewind timeline` | Step-by-step tree across all runs |
+| `rewind diff <a> <b>` | Added, changed, and deleted paths between recorded steps |
+| `rewind plan <step>` / `rewind <step> --dry-run` | Preview the paths a rewind will remove, replace, or restore |
 | `rewind show <step>` | One step's changes + terminal log tail |
 | `rewind <step>` / `rewind goto <step>` | Restore workspace to a step (prompts unless `--yes`) |
 | `rewind fork <step> -- <cmd...>` | Restore to a step, then run a new command from there |
 | `rewind ui` | Interactive timeline picker (full-screen TUI on a terminal) |
-| `rewind export <step> [--out f]` | Shareable `.rewind.tar.gz` session bundle |
+| `rewind export <step> [--from step] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out f]` | Share a whole run, step range, or one step; omit logs, redact metadata, or exclude paths |
 | `rewind import <bundle>` | Verify + install a bundle's run and blobs |
 | `rewind init` / `rewind doctor` | Initialize `.rewind/` / verify store integrity (+ warnings) |
 | `rewind prune [--dry-run] [--older-than 30d] [--keep-last 1]` | Delete old runs (retention) + blobs no manifest references; fails closed on unreadable session data |
@@ -131,7 +138,9 @@ Run from your project root. Try the bundled demo (needs Go):
 
 ## Roadmap
 
-PTY streaming · agent-native step hooks (Claude Code/Codex plugins, MCP call capture) · git-shadow mode · `rewind diff <a> <b>` · VS Code extension · bundle hosting/viewer
+PTY streaming · agent-native step hooks (Claude Code/Codex plugins, MCP call capture) · git-shadow mode · VS Code extension · bundle hosting/viewer
+
+Current FVP release gates and known gaps are tracked in [FVP readiness](docs/FVP-READINESS.md).
 
 ## Contributing
 

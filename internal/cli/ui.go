@@ -61,7 +61,12 @@ func (e env) cmdUIPrompt(stdin io.Reader, stdout, stderr io.Writer) int {
 		case "1":
 			// Refresh runs: ids/positions may have shifted after earlier actions.
 			runs, _ = e.loadRuns()
-			if err := e.restoreWithBackup(runs, target, target.ID()); err != nil {
+			current, plan, err := e.makeRewindPlan(target.Manifest)
+			if err == nil {
+				writeRewindPlan(stdout, session.DisplayID(runs, target), plan, target.Manifest)
+				err = e.restoreWithBackup(runs, target, target.ID(), &current)
+			}
+			if err != nil {
 				fmt.Fprintf(stderr, "rewind: %v\n", err)
 			} else {
 				fmt.Fprintf(stdout, "rewound to %s (previous state auto-saved as a backup run)\n", session.DisplayID(runs, target))
@@ -82,7 +87,12 @@ func (e env) cmdUIPrompt(stdin io.Reader, stdout, stderr io.Writer) int {
 				continue
 			}
 			runs, _ = e.loadRuns()
-			if err := e.restoreWithBackup(runs, target, target.ID()); err != nil {
+			current, plan, err := e.makeRewindPlan(target.Manifest)
+			if err == nil {
+				writeRewindPlan(stdout, session.DisplayID(runs, target), plan, target.Manifest)
+				err = e.restoreWithBackup(runs, target, target.ID(), &current)
+			}
+			if err != nil {
 				fmt.Fprintf(stderr, "rewind: %v\n", err)
 				continue
 			}

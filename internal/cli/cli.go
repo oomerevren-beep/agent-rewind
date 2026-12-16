@@ -17,7 +17,7 @@ import (
 	"github.com/oomerevren-beep/agent-rewind/internal/store"
 )
 
-const version = "0.1.2"
+var version = "dev"
 
 const helpText = `agent-rewind — time machine for coding agents
 
@@ -25,12 +25,14 @@ Usage:
   rewind run [--interval 1s] [--name N] -- <agent command...>   record a run
   rewind list                                                   list runs & steps
   rewind timeline                                               step-by-step tree
+  rewind diff <from> <to>                                       compare two recorded steps
+  rewind plan <step>                                            preview files changed by a rewind
   rewind show <step>                                            diff of one step
-  rewind <step> [--yes]                                         rewind workspace to a step
-  rewind goto <step> [--yes]                                    same as above
+  rewind <step> [--yes] [--dry-run]                             rewind workspace to a step
+  rewind goto <step> [--yes] [--dry-run]                        same as above
   rewind fork <step> -- <command...>                            rewind, then run a new command from there
   rewind ui                                                     interactive timeline picker
-  rewind export <step> [--out file.rewind.tar.gz]               shareable session bundle
+  rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file]
   rewind import <file.rewind.tar.gz>                            import a bundle
   rewind init                                                   create .rewind/ in this directory
   rewind doctor                                                 verify store integrity
@@ -50,9 +52,10 @@ Run from your project root. Examples:
 `
 
 type env struct {
-	root  string
-	rwDir string
-	st    *store.Store
+	root      string
+	rwDir     string
+	st        *store.Store
+	recovered bool
 }
 
 func newEnv(in io.Reader) (env, error) {
@@ -82,6 +85,16 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	cmd, rest := args[0], args[1:]
+	if cmd != "help" && cmd != "-h" && cmd != "--help" && cmd != "version" && cmd != "-v" && cmd != "--version" {
+		e.recovered, err = e.recoverInterruptedRestore()
+		if err != nil {
+			fmt.Fprintf(stderr, "rewind: %v\n", err)
+			return 2
+		}
+		if e.recovered {
+			fmt.Fprintln(stderr, "[rewind] recovered the workspace to its pre-restore state after an interrupted restore")
+		}
+	}
 	switch cmd {
 	case "help", "-h", "--help":
 		fmt.Fprint(stdout, helpText)
@@ -97,6 +110,10 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return code(e.cmdList(stdout), stderr)
 	case "timeline":
 		return code(e.cmdTimeline(stdout), stderr)
+	case "diff":
+		return code(e.cmdDiff(rest, stdout), stderr)
+	case "plan", "preview":
+		return code(e.cmdPlan(rest, stdout), stderr)
 	case "show":
 		return code(e.cmdShow(rest, stdout), stderr)
 	case "goto":
@@ -115,8 +132,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return code(e.cmdPrune(rest, stdout), stderr)
 	default:
 		// Bare step reference: `rewind 3` / `rewind r2s1 --yes`
-		if ref, yes, ok := parseBareRef(cmd, rest); ok {
-			return e.gotoRef(ref, yes, stdin, stdout, stderr)
+		if ref, yes, dryRun, ok := parseBareRef(cmd, rest); ok {
+			return e.gotoRef(ref, yes, dryRun, stdin, stdout, stderr)
 		}
 		fmt.Fprintf(stderr, "rewind: unknown command %q\n\n%s", cmd, helpText)
 		return 2
@@ -155,15 +172,21 @@ func (e env) init(stdout, stderr io.Writer) error {
 
 // parseFlagArgs splits [--name v] [--interval d] [--out f] [--yes] [--] [rest...]
 type flagArgs struct {
-	name      string
-	interval  time.Duration
-	out       string
-	yes       bool
-	dryRun    bool
-	olderThan string
-	keepLast  int
-	rest      []string
-	afterDD   []string
+	name          string
+	interval      time.Duration
+	out           string
+	from          string
+	yes           bool
+	dryRun        bool
+	stepOnly      bool
+	noLog         bool
+	redactCommand bool
+	redactName    bool
+	exclude       []string
+	olderThan     string
+	keepLast      int
+	rest          []string
+	afterDD       []string
 }
 
 func parseFlags(args []string) flagArgs {
@@ -181,6 +204,21 @@ func parseFlags(args []string) flagArgs {
 		case a == "--dry-run":
 			f.dryRun = true
 			i++
+		case a == "--step-only":
+			f.stepOnly = true
+			i++
+		case a == "--no-log":
+			f.noLog = true
+			i++
+		case a == "--redact-command":
+			f.redactCommand = true
+			i++
+		case a == "--redact-name":
+			f.redactName = true
+			i++
+		case a == "--exclude" && i+1 < len(args):
+			f.exclude = append(f.exclude, args[i+1])
+			i += 2
 		case a == "--older-than" && i+1 < len(args):
 			f.olderThan = args[i+1]
 			i += 2
@@ -208,6 +246,9 @@ func parseFlags(args []string) flagArgs {
 		case a == "--out" && i+1 < len(args):
 			f.out = args[i+1]
 			i += 2
+		case a == "--from" && i+1 < len(args):
+			f.from = args[i+1]
+			i += 2
 		case strings.HasPrefix(a, "--interval="):
 			if d, err := time.ParseDuration(strings.TrimPrefix(a, "--interval=")); err == nil {
 				f.interval = d
@@ -215,6 +256,12 @@ func parseFlags(args []string) flagArgs {
 			i++
 		case strings.HasPrefix(a, "--out="):
 			f.out = strings.TrimPrefix(a, "--out=")
+			i++
+		case strings.HasPrefix(a, "--from="):
+			f.from = strings.TrimPrefix(a, "--from=")
+			i++
+		case strings.HasPrefix(a, "--exclude="):
+			f.exclude = append(f.exclude, strings.TrimPrefix(a, "--exclude="))
 			i++
 		case strings.HasPrefix(a, "--name="):
 			f.name = strings.TrimPrefix(a, "--name=")
@@ -227,21 +274,24 @@ func parseFlags(args []string) flagArgs {
 	return f
 }
 
-func parseBareRef(first string, rest []string) (string, bool, bool) {
+func parseBareRef(first string, rest []string) (string, bool, bool, bool) {
 	yes := false
+	dryRun := false
 	for _, a := range rest {
 		if a == "--yes" || a == "-y" {
 			yes = true
+		} else if a == "--dry-run" {
+			dryRun = true
 		}
 	}
 	// numeric step or r<N>s<M>
 	if _, err := strconv.Atoi(first); err == nil {
-		return first, yes, true
+		return first, yes, dryRun, true
 	}
 	if strings.HasPrefix(first, "r") && strings.Contains(first, "s") {
-		return first, yes, true
+		return first, yes, dryRun, true
 	}
-	return "", false, false
+	return "", false, false, false
 }
 
 func (e env) ensureInit() error {
@@ -342,6 +392,93 @@ func (e env) cmdTimeline(stdout io.Writer) error {
 	return nil
 }
 
+func writeFileList(stdout io.Writer, heading string, paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	fmt.Fprintf(stdout, "%s (%d):\n", heading, len(paths))
+	for _, p := range paths {
+		fmt.Fprintf(stdout, "  %s\n", p)
+	}
+}
+
+func (e env) cmdDiff(args []string, stdout io.Writer) error {
+	if len(args) != 2 {
+		return fmt.Errorf("usage: rewind diff <from-step> <to-step>")
+	}
+	runs, err := e.loadRuns()
+	if err != nil {
+		return err
+	}
+	_, from, err := session.ResolveStep(runs, args[0])
+	if err != nil {
+		return fmt.Errorf("resolving source step: %w", err)
+	}
+	_, to, err := session.ResolveStep(runs, args[1])
+	if err != nil {
+		return fmt.Errorf("resolving target step: %w", err)
+	}
+	d := snapshot.Diff(from.Manifest, to.Manifest)
+	fmt.Fprintf(stdout, "diff %s -> %s: %d added, %d modified, %d deleted; %d captured ignore rule(s), %d export-preserve rule(s)\n",
+		session.DisplayID(runs, from), session.DisplayID(runs, to), len(d.Added), len(d.Modified), len(d.Deleted), len(to.Manifest.Ignored), len(to.Manifest.Preserve))
+	writeFileList(stdout, "+ added", d.Added)
+	writeFileList(stdout, "~ modified", d.Modified)
+	writeFileList(stdout, "- deleted", d.Deleted)
+	if d.Empty() {
+		fmt.Fprintln(stdout, "  no file changes")
+	}
+	return nil
+}
+
+func (e env) cmdPlan(args []string, stdout io.Writer) error {
+	f := parseFlags(args)
+	if len(f.rest) != 1 {
+		return fmt.Errorf("usage: rewind plan <step>")
+	}
+	if err := e.ensureInit(); err != nil {
+		return err
+	}
+	runs, err := e.loadRuns()
+	if err != nil {
+		return err
+	}
+	_, target, err := session.ResolveStep(runs, f.rest[0])
+	if err != nil {
+		return err
+	}
+	_, plan, err := e.makeRewindPlan(target.Manifest)
+	if err != nil {
+		return err
+	}
+	writeRewindPlan(stdout, session.DisplayID(runs, target), plan, target.Manifest)
+	return nil
+}
+
+func (e env) makeRewindPlan(target snapshot.Manifest) (snapshot.Manifest, snapshot.DiffResult, error) {
+	current, err := snapshot.Capture(e.root, nil, nil)
+	if err != nil {
+		return snapshot.Manifest{}, snapshot.DiffResult{}, err
+	}
+	return current, snapshot.DiffForRestore(target, current), nil
+}
+
+func writeRewindPlan(stdout io.Writer, target string, d snapshot.DiffResult, manifest snapshot.Manifest) {
+	fmt.Fprintf(stdout, "rewind plan to %s: %d removed, %d replaced, %d restored\n",
+		target, len(d.Added), len(d.Modified), len(d.Deleted))
+	writeFileList(stdout, "- removed from workspace", d.Added)
+	writeFileList(stdout, "~ replaced with recorded version", d.Modified)
+	writeFileList(stdout, "+ restored from history", d.Deleted)
+	if len(manifest.Ignored) > 0 {
+		fmt.Fprintf(stdout, "  respecting %d ignore rule(s) captured with this step\n", len(manifest.Ignored))
+	}
+	if len(manifest.Preserve) > 0 {
+		fmt.Fprintf(stdout, "  preserving local files matching: %s\n", strings.Join(manifest.Preserve, ", "))
+	}
+	if d.Empty() {
+		fmt.Fprintln(stdout, "  workspace already matches this step")
+	}
+}
+
 func (e env) cmdShow(args []string, stdout io.Writer) error {
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
@@ -376,13 +513,13 @@ func (e env) cmdShow(args []string, stdout io.Writer) error {
 func (e env) cmdGoto(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
-		fmt.Fprintln(stderr, "rewind: usage: rewind goto <step> [--yes]")
+		fmt.Fprintln(stderr, "rewind: usage: rewind goto <step> [--yes] [--dry-run]")
 		return 2
 	}
-	return e.gotoRef(f.rest[0], f.yes, stdin, stdout, stderr)
+	return e.gotoRef(f.rest[0], f.yes, f.dryRun, stdin, stdout, stderr)
 }
 
-func (e env) gotoRef(ref string, yes bool, stdin io.Reader, stdout, stderr io.Writer) int {
+func (e env) gotoRef(ref string, yes, dryRun bool, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := e.ensureInit(); err != nil {
 		fmt.Fprintf(stderr, "rewind: %v\n", err)
 		return 2
@@ -398,15 +535,20 @@ func (e env) gotoRef(ref string, yes bool, stdin io.Reader, stdout, stderr io.Wr
 		return 2
 	}
 	disp := session.DisplayID(runs, step)
+	current, plan, err := e.makeRewindPlan(step.Manifest)
+	if err != nil {
+		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		return 2
+	}
+	writeRewindPlan(stdout, disp, plan, step.Manifest)
+	if dryRun {
+		return 0
+	}
+	if plan.Empty() {
+		return 0
+	}
 	if !yes {
-		cur, cerr := snapshot.Capture(e.root, e.st, &step.Manifest)
-		if cerr != nil {
-			fmt.Fprintf(stderr, "rewind: %v\n", cerr)
-			return 2
-		}
-		d := snapshot.Diff(step.Manifest, cur)
-		fmt.Fprintf(stdout, "Rewind workspace to step %s? (%d file(s) removed, %d restored, %d revived) [y/N] ",
-			disp, len(d.Added), len(d.Modified), len(d.Deleted))
+		fmt.Fprintf(stdout, "Apply this rewind to step %s? [y/N] ", disp)
 		reader := bufio.NewReader(stdin)
 		line, _ := reader.ReadString('\n')
 		line = strings.TrimSpace(strings.ToLower(line))
@@ -415,7 +557,7 @@ func (e env) gotoRef(ref string, yes bool, stdin io.Reader, stdout, stderr io.Wr
 			return 1
 		}
 	}
-	if err := e.restoreWithBackup(runs, step, ref); err != nil {
+	if err := e.restoreWithBackup(runs, step, ref, &current); err != nil {
 		fmt.Fprintf(stderr, "rewind: %v\n", err)
 		return 1
 	}
@@ -425,7 +567,7 @@ func (e env) gotoRef(ref string, yes bool, stdin io.Reader, stdout, stderr io.Wr
 
 // restoreWithBackup snapshots the current tree as an undoable run, then
 // restores the target step's manifest.
-func (e env) restoreWithBackup(runs []session.Run, target session.Step, ref string) error {
+func (e env) restoreWithBackup(runs []session.Run, target session.Step, ref string, expected *snapshot.Manifest) error {
 	lk, err := acquireLock(e.rwDir)
 	if err != nil {
 		return err
@@ -435,7 +577,10 @@ func (e env) restoreWithBackup(runs []session.Run, target session.Step, ref stri
 	if err != nil {
 		return err
 	}
-	if d := snapshot.Diff(target.Manifest, cur); d.Empty() {
+	if expected != nil && !manifestsEqual(*expected, cur) {
+		return fmt.Errorf("workspace changed after the rewind plan was shown; run the command again to review the updated plan")
+	}
+	if d := snapshot.DiffForRestore(target.Manifest, cur); d.Empty() {
 		return nil // already there
 	}
 	backup := session.Run{
@@ -449,8 +594,28 @@ func (e env) restoreWithBackup(runs []session.Run, target session.Step, ref stri
 	if err := session.SaveRun(e.rwDir, backup); err != nil {
 		return fmt.Errorf("saving safety backup: %w", err)
 	}
+	journal := restoreJournal{Version: 1, State: "applying", StartedAt: time.Now(), Before: cur, Target: target.Manifest}
+	if err := writeRestoreJournal(e.restoreJournalPath(), journal); err != nil {
+		return fmt.Errorf("writing restore recovery journal: %w", err)
+	}
 	if err := snapshot.Restore(e.root, e.st, target.Manifest); err != nil {
-		return fmt.Errorf("restore failed (your pre-rewind state is saved as run %s): %w", backup.ID, err)
+		rollbackErr := snapshot.RestoreRecovery(e.root, e.st, cur)
+		if rollbackErr == nil {
+			_ = os.Remove(e.restoreJournalPath())
+			return fmt.Errorf("restore failed; the workspace was returned to its previous state and saved as run %s: %w", backup.ID, err)
+		}
+		return fmt.Errorf("restore failed and immediate recovery also failed; run any rewind command to retry recovery (backup run %s): restore: %v; recovery: %w", backup.ID, err, rollbackErr)
+	}
+	// The journal stays in "applying" until it is removed. If the process is
+	// interrupted before cleanup, the next command rolls back to cur. Avoid
+	// rewriting an existing journal here: replacement semantics differ across
+	// operating systems, while rollback-on-interruption is safe everywhere.
+	if err := os.Remove(e.restoreJournalPath()); err != nil && !os.IsNotExist(err) {
+		rollbackErr := snapshot.RestoreRecovery(e.root, e.st, cur)
+		if rollbackErr != nil {
+			return fmt.Errorf("restore completed but its recovery journal could not be removed; recovery failed too (run any rewind command to retry): journal: %v; recovery: %w", err, rollbackErr)
+		}
+		return fmt.Errorf("restore completed but its recovery journal could not be removed; workspace was returned to its previous state: %w", err)
 	}
 	return nil
 }
@@ -486,7 +651,13 @@ func (e env) cmdFork(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		fmt.Fprintf(stderr, "rewind: %v\n", err)
 		return 2
 	}
-	if err := e.restoreWithBackup(runs, step, ref); err != nil {
+	current, plan, err := e.makeRewindPlan(step.Manifest)
+	if err != nil {
+		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		return 2
+	}
+	writeRewindPlan(stdout, session.DisplayID(runs, step), plan, step.Manifest)
+	if err := e.restoreWithBackup(runs, step, ref, &current); err != nil {
 		fmt.Fprintf(stderr, "rewind: %v\n", err)
 		return 1
 	}

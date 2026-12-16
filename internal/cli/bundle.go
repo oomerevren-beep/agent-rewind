@@ -10,6 +10,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -24,8 +25,8 @@ import (
 //
 //	rewind-session.json          envelope: run metadata + exported step
 //	runs/<runID>/run.json        full run record
-//	runs/<runID>/steps/NNNN.json every step manifest of that run
-//	runs/<runID>/output.log      captured terminal output (if any)
+//	runs/<runID>/steps/NNNN.json selected step manifests
+//	runs/<runID>/output.log      captured terminal output (unless --no-log)
 //	blobs/<hh>/<sha256>          union of blobs referenced by those manifests
 //
 // A bundle therefore contains the run's commands and terminal output too —
@@ -58,10 +59,61 @@ func validRunID(id string) bool {
 	return validRunIDRe.MatchString(id) && !strings.Contains(id, "..")
 }
 
+func sanitizeExportSteps(steps []session.Step, patterns []string) []session.Step {
+	if len(patterns) == 0 {
+		return steps
+	}
+	excluded := func(p string) bool {
+		for _, pattern := range patterns {
+			if snapshot.IsIgnoredPath(p, []string{pattern}) {
+				return true
+			}
+		}
+		return false
+	}
+	out := make([]session.Step, 0, len(steps))
+	filterPaths := func(paths []string) []string {
+		filtered := make([]string, 0, len(paths))
+		for _, p := range paths {
+			if !excluded(p) {
+				filtered = append(filtered, p)
+			}
+		}
+		return filtered
+	}
+	for _, original := range steps {
+		s := original
+		s.Manifest.Preserve = append([]string(nil), original.Manifest.Preserve...)
+		for _, pattern := range patterns {
+			found := false
+			for _, existing := range s.Manifest.Preserve {
+				if existing == pattern {
+					found = true
+					break
+				}
+			}
+			if !found {
+				s.Manifest.Preserve = append(s.Manifest.Preserve, pattern)
+			}
+		}
+		s.Manifest.Files = make(map[string]snapshot.Entry, len(original.Manifest.Files))
+		for p, en := range original.Manifest.Files {
+			if !excluded(p) {
+				s.Manifest.Files[p] = en
+			}
+		}
+		s.Added = filterPaths(original.Added)
+		s.Modified = filterPaths(original.Modified)
+		s.Deleted = filterPaths(original.Deleted)
+		out = append(out, s)
+	}
+	return out
+}
+
 func (e env) cmdExport(args []string, stdout io.Writer) error {
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
-		return fmt.Errorf("usage: rewind export <step> [--out file.rewind.tar.gz]")
+		return fmt.Errorf("usage: rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file.rewind.tar.gz]")
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
@@ -71,12 +123,62 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	selectedSteps := run.Steps
+	if f.stepOnly && f.from != "" {
+		return fmt.Errorf("--step-only and --from cannot be used together")
+	}
+	for _, pattern := range f.exclude {
+		pattern = strings.TrimPrefix(filepath.ToSlash(pattern), "./")
+		if pattern == "" || strings.HasPrefix(pattern, "!") {
+			return fmt.Errorf("--exclude requires a non-empty ignore pattern; negated patterns are not supported")
+		}
+	}
+	for i := range f.exclude {
+		f.exclude[i] = strings.TrimPrefix(filepath.ToSlash(f.exclude[i]), "./")
+	}
+	if err := snapshot.ValidatePreservePatterns(f.exclude); err != nil {
+		return fmt.Errorf("invalid --exclude pattern: %w", err)
+	}
+	if f.stepOnly {
+		selectedSteps = []session.Step{step}
+	} else if f.from != "" {
+		fromRun, fromStep, err := session.ResolveStep(runs, f.from)
+		if err != nil {
+			return fmt.Errorf("resolving --from step: %w", err)
+		}
+		if fromRun.ID != run.ID {
+			return fmt.Errorf("--from and export target must belong to the same run")
+		}
+		if fromStep.Index > step.Index {
+			return fmt.Errorf("--from step must not come after the export target")
+		}
+		selectedSteps = nil
+		for _, candidate := range run.Steps {
+			if candidate.Index >= fromStep.Index && candidate.Index <= step.Index {
+				selectedSteps = append(selectedSteps, candidate)
+			}
+		}
+	}
+	selectedSteps = sanitizeExportSteps(selectedSteps, f.exclude)
+	for _, selected := range selectedSteps {
+		if selected.Index == step.Index && selected.RunID == step.RunID {
+			step = selected
+			break
+		}
+	}
+	exportRun := run
+	if f.redactCommand {
+		exportRun.Command = []string{"[redacted]"}
+	}
+	if f.redactName {
+		exportRun.Name = "[redacted]"
+	}
 	// Warn (but allow) when the bundle would carry sensitive-looking files:
 	// captures made before today's defaults, or imported sessions. The
 	// bundle also embeds this run's terminal output, which may itself
 	// contain secrets printed by the agent.
 	sensitive := map[string]bool{}
-	for _, s := range run.Steps {
+	for _, s := range selectedSteps {
 		for p := range s.Manifest.Files {
 			if snapshot.IsSensitivePath(p) {
 				sensitive[p] = true
@@ -89,13 +191,17 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 			names = append(names, p)
 		}
 		sort.Strings(names)
-		fmt.Fprintf(stdout, "warning: this bundle will contain files that look sensitive (%s) plus the captured terminal output, which may include secrets. Review before sharing.\n", strings.Join(names, ", "))
+		if f.noLog {
+			fmt.Fprintf(stdout, "warning: this bundle will contain files that look sensitive (%s). Review before sharing.\n", strings.Join(names, ", "))
+		} else {
+			fmt.Fprintf(stdout, "warning: this bundle will contain files that look sensitive (%s) plus the captured terminal output, which may include secrets. Review before sharing.\n", strings.Join(names, ", "))
+		}
 	}
 	// Content-based warnings. Matched secret material is never printed —
 	// warnings name only paths / locations.
 	{
 		hashPaths := map[string][]string{}
-		for _, s := range run.Steps {
+		for _, s := range selectedSteps {
 			for p, en := range s.Manifest.Files {
 				hashPaths[en.Hash] = append(hashPaths[en.Hash], p)
 			}
@@ -110,11 +216,16 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 			sort.Strings(hits)
 			fmt.Fprintf(stdout, "warning: %d file(s) in this bundle look like credential material by content (%s). Review before sharing.\n", len(hits), strings.Join(hits, ", "))
 		}
-		if b, err := os.ReadFile(session.LogPath(e.rwDir, run.ID)); err == nil && looksLikeCredential(b) {
-			fmt.Fprintln(stdout, "warning: the captured terminal output in this bundle looks like it may contain credential material. Review before sharing.")
+		if !f.noLog {
+			if b, err := os.ReadFile(session.LogPath(e.rwDir, run.ID)); err == nil && looksLikeCredential(b) {
+				fmt.Fprintln(stdout, "warning: the captured terminal output in this bundle looks like it may contain credential material. Review before sharing.")
+			}
 		}
-		if looksLikeCredential([]byte(strings.Join(run.Command, " "))) {
+		if !f.redactCommand && looksLikeCredential([]byte(strings.Join(run.Command, " "))) {
 			fmt.Fprintln(stdout, "warning: this run's command line looks like it may contain credential material. Review before sharing.")
+		}
+		if !f.redactName && looksLikeCredential([]byte(run.Name)) {
+			fmt.Fprintln(stdout, "warning: this run's name looks like it may contain credential material. Review before sharing.")
 		}
 	}
 
@@ -125,12 +236,12 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 	if !filepath.IsAbs(out) {
 		out = filepath.Join(e.root, out)
 	}
-	meta := bundleMeta{Format: bundleFormat, ExportedAt: time.Now(), Run: run, Step: step}
+	meta := bundleMeta{Format: bundleFormat, ExportedAt: time.Now(), Run: exportRun, Step: step}
 	meta.Run.Steps = nil
 
 	// union of referenced blobs
 	hashSet := map[string]bool{}
-	for _, s := range run.Steps {
+	for _, s := range selectedSteps {
 		for _, en := range s.Manifest.Files {
 			hashSet[en.Hash] = true
 		}
@@ -164,14 +275,16 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 	if err := addBytes(path.Join("runs", run.ID, "run.json"), runJSON); err != nil {
 		return err
 	}
-	for _, s := range run.Steps {
+	for _, s := range selectedSteps {
 		b, _ := json.MarshalIndent(s, "", "  ")
 		if err := addBytes(path.Join("runs", run.ID, "steps", fmt.Sprintf("%04d.json", s.Index)), b); err != nil {
 			return err
 		}
 	}
-	if b, err := os.ReadFile(session.LogPath(e.rwDir, run.ID)); err == nil {
-		_ = addBytes(path.Join("runs", run.ID, "output.log"), b)
+	if !f.noLog {
+		if b, err := os.ReadFile(session.LogPath(e.rwDir, run.ID)); err == nil {
+			_ = addBytes(path.Join("runs", run.ID, "output.log"), b)
+		}
 	}
 	for _, h := range hashes {
 		data, err := e.st.Get(h)
@@ -189,8 +302,25 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 		return err
 	}
 	info, _ := os.Stat(out)
-	fmt.Fprintf(stdout, "exported step %s (run %s, %d steps, %d blobs) -> %s (%d bytes)\n",
-		session.DisplayID(runs, step), run.ID, len(run.Steps), len(hashes), out, info.Size())
+	options := make([]string, 0, 4)
+	if f.noLog {
+		options = append(options, "terminal log omitted")
+	}
+	if f.redactCommand {
+		options = append(options, "command redacted")
+	}
+	if f.redactName {
+		options = append(options, "run name redacted")
+	}
+	if len(f.exclude) > 0 {
+		options = append(options, fmt.Sprintf("%d exclusion pattern(s)", len(f.exclude)))
+	}
+	optionSummary := ""
+	if len(options) > 0 {
+		optionSummary = "; " + strings.Join(options, ", ")
+	}
+	fmt.Fprintf(stdout, "exported step %s (run %s, %d steps, %d blobs%s) -> %s (%d bytes)\n",
+		session.DisplayID(runs, step), run.ID, len(selectedSteps), len(hashes), optionSummary, out, info.Size())
 	return nil
 }
 
@@ -208,7 +338,7 @@ func copyLimited(dst io.Writer, src io.Reader, limit int64, what string) (int64,
 }
 
 func manifestsEqual(a, b snapshot.Manifest) bool {
-	if len(a.Files) != len(b.Files) {
+	if len(a.Files) != len(b.Files) || !slices.Equal(a.Ignored, b.Ignored) || !slices.Equal(a.Preserve, b.Preserve) {
 		return false
 	}
 	for p, ea := range a.Files {
@@ -221,12 +351,24 @@ func manifestsEqual(a, b snapshot.Manifest) bool {
 }
 
 func validateManifest(m snapshot.Manifest, where string, patterns []string) error {
+	if err := snapshot.ValidateIgnorePatterns(m.Ignored); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+	if err := snapshot.ValidatePreservePatterns(m.Preserve); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
+	if err := snapshot.ValidateManifestShape(m); err != nil {
+		return fmt.Errorf("%s: %w", where, err)
+	}
 	for p, en := range m.Files {
 		if err := snapshot.ValidatePath(p); err != nil {
 			return fmt.Errorf("%s: %w", where, err)
 		}
 		if snapshot.IsIgnoredPath(p, patterns) {
 			return fmt.Errorf("%s: path %q is ignored by the local .gitignore/.rewindignore", where, p)
+		}
+		if snapshot.IsIgnoredPath(p, append(m.Ignored, m.Preserve...)) {
+			return fmt.Errorf("%s: path %q is both included and marked for preservation", where, p)
 		}
 		if !store.ValidHash(en.Hash) {
 			return fmt.Errorf("%s: invalid blob hash for %q", where, p)
@@ -367,6 +509,9 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 	}
 	if len(stagedRunRec.Command) == 0 {
 		return fmt.Errorf("run.json has no command")
+	}
+	if !slices.Equal(stagedRunRec.Command, meta.Run.Command) {
+		return fmt.Errorf("run.json command does not match the bundle envelope")
 	}
 	stepFiles, _ := filepath.Glob(filepath.Join(stagedRun, "steps", "*.json"))
 	var stagedSteps []session.Step

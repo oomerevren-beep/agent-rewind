@@ -28,6 +28,8 @@ type Manifest struct {
 	Version   int              `json:"version"`
 	CreatedAt time.Time        `json:"created_at"`
 	Files     map[string]Entry `json:"files"`
+	Ignored   []string         `json:"ignored,omitempty"`
+	Preserve  []string         `json:"preserve,omitempty"`
 }
 
 // DiffResult describes the change between two manifests.
@@ -67,10 +69,10 @@ func readIgnoreFile(path string) []string {
 	return out
 }
 
-// LoadIgnorePatterns reads .rewindignore plus .gitignore (one pattern per
-// line, # comments, simplified gitignore semantics). Honoring .gitignore
-// keeps typically-ignored files (build output, local secrets) out of the
-// store and out of restore's deletion path.
+// LoadIgnorePatterns reads root-level .rewindignore plus .gitignore files.
+// It supports ordered negation, directory patterns, and ** path segments.
+// Nested ignore files and escaped trailing spaces are not yet supported.
+// Honoring these rules keeps ignored files out of the store and restore path.
 func LoadIgnorePatterns(root string) []string {
 	out := readIgnoreFile(filepath.Join(root, ".rewindignore"))
 	out = append(out, readIgnoreFile(filepath.Join(root, ".gitignore"))...)
@@ -109,26 +111,40 @@ func IsSensitivePath(relSlash string) bool {
 	return false
 }
 
-func matchPattern(pattern, relSlash string) bool {
-	pattern = strings.TrimPrefix(pattern, "/")
-	if matched, _ := path.Match(pattern, relSlash); matched {
-		return true
-	}
-	base := path.Base(relSlash)
-	if matched, _ := path.Match(pattern, base); matched {
-		return true
-	}
-	// directory prefix: "foo" or "foo/" excludes foo/... at any depth
-	pat := strings.TrimSuffix(pattern, "/")
-	for _, seg := range strings.Split(relSlash, "/") {
-		if seg == pat {
-			return true
+func matchSegments(pattern string, candidate []string) bool {
+	parts := strings.Split(pattern, "/")
+	type state struct{ pattern, candidate int }
+	memo := map[state]bool{}
+	seen := map[state]bool{}
+	var match func(int, int) bool
+	match = func(pi, ci int) bool {
+		key := state{pattern: pi, candidate: ci}
+		if seen[key] {
+			return memo[key]
 		}
+		seen[key] = true
+		result := false
+		if pi == len(parts) {
+			result = ci == len(candidate)
+		} else if parts[pi] == "**" {
+			if pi == len(parts)-1 {
+				result = true
+			} else {
+				for next := ci; next <= len(candidate); next++ {
+					if match(pi+1, next) {
+						result = true
+						break
+					}
+				}
+			}
+		} else if ci < len(candidate) {
+			ok, err := path.Match(parts[pi], candidate[ci])
+			result = err == nil && ok && match(pi+1, ci+1)
+		}
+		memo[key] = result
+		return result
 	}
-	if strings.HasPrefix(relSlash, pat+"/") {
-		return true
-	}
-	return false
+	return match(0, 0)
 }
 
 // IsIgnoredPath reports whether relSlash matches any user ignore pattern
@@ -136,12 +152,115 @@ func matchPattern(pattern, relSlash string) bool {
 // the user explicitly ignored is never written from an old or crafted
 // manifest either.
 func IsIgnoredPath(relSlash string, patterns []string) bool {
-	return isIgnored(relSlash, patterns)
+	return isIgnored(relSlash, patterns, false)
 }
 
-func isIgnored(relSlash string, patterns []string) bool {
-	for _, p := range patterns {
-		if matchPattern(p, relSlash) {
+// ValidatePreservePatterns checks path patterns embedded in a deliberately
+// partial export. These patterns keep excluded local paths untouched when
+// restoring that bundle. They must stay relative and cannot use negation.
+func ValidatePreservePatterns(patterns []string) error {
+	for _, pattern := range patterns {
+		if pattern == "" || strings.HasPrefix(pattern, "!") || strings.Contains(pattern, `\`) || path.IsAbs(pattern) || strings.Contains(pattern, ":") {
+			return fmt.Errorf("invalid preserve pattern %q", pattern)
+		}
+		for _, segment := range strings.Split(strings.Trim(pattern, "/"), "/") {
+			if segment == ".." || segment == "" {
+				return fmt.Errorf("unsafe preserve pattern %q", pattern)
+			}
+			if segment != "**" {
+				if _, err := path.Match(segment, ""); err != nil {
+					return fmt.Errorf("invalid preserve pattern %q: %w", pattern, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateIgnorePatterns checks ignore rules recorded in a snapshot. These
+// rules are used only to preserve paths that were outside that snapshot.
+func ValidateIgnorePatterns(patterns []string) error {
+	for _, raw := range patterns {
+		pattern := raw
+		if strings.HasPrefix(pattern, "!") {
+			pattern = strings.TrimPrefix(pattern, "!")
+		}
+		pattern = strings.TrimPrefix(pattern, "/")
+		escapedLeading := strings.HasPrefix(pattern, `\!`) || strings.HasPrefix(pattern, `\#`)
+		if escapedLeading {
+			pattern = pattern[1:]
+		}
+		if pattern == "" || (strings.Contains(pattern, `\`) && !escapedLeading) || strings.Contains(pattern, ":") {
+			return fmt.Errorf("invalid ignore rule %q in manifest", raw)
+		}
+		for _, segment := range strings.Split(strings.Trim(pattern, "/"), "/") {
+			if segment == ".." || segment == "" {
+				return fmt.Errorf("unsafe ignore rule %q in manifest", raw)
+			}
+			if segment != "**" {
+				if _, err := path.Match(segment, ""); err != nil {
+					return fmt.Errorf("invalid ignore rule %q in manifest: %w", raw, err)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+// isIgnored follows the core gitignore ordering rule: the last matching
+// pattern wins. A child cannot be re-included while one of its parent
+// directories remains ignored.
+func isIgnored(relSlash string, patterns []string, isDir bool) bool {
+	parts := strings.Split(relSlash, "/")
+	for end := 1; end <= len(parts); end++ {
+		candidate := parts[:end]
+		candidateIsDir := end < len(parts) || isDir
+		ignored := false
+		for _, raw := range patterns {
+			pattern := raw
+			negated := strings.HasPrefix(pattern, "!")
+			if negated {
+				pattern = strings.TrimPrefix(pattern, "!")
+			} else if strings.HasPrefix(pattern, `\!`) || strings.HasPrefix(pattern, `\#`) {
+				pattern = pattern[1:]
+			}
+			directoryOnly := strings.HasSuffix(pattern, "/")
+			pattern = strings.Trim(pattern, "/")
+			if pattern == "" || (directoryOnly && !candidateIsDir) {
+				continue
+			}
+			matched := false
+			if strings.Contains(pattern, "/") {
+				matched = matchSegments(pattern, candidate)
+			} else {
+				matched, _ = path.Match(pattern, candidate[len(candidate)-1])
+			}
+			if matched {
+				ignored = !negated
+			}
+		}
+		if ignored {
+			return true
+		}
+	}
+	return false
+}
+
+func mayUnignoreWithin(dir string, patterns []string) bool {
+	for _, raw := range patterns {
+		if !strings.HasPrefix(raw, "!") {
+			continue
+		}
+		pattern := strings.Trim(strings.TrimPrefix(raw, "!"), "/")
+		if pattern == "" || !strings.Contains(pattern, "/") || strings.Contains(pattern, "**") {
+			return true
+		}
+		staticPrefix := pattern
+		if i := strings.IndexAny(staticPrefix, "*?["); i >= 0 {
+			staticPrefix = staticPrefix[:i]
+		}
+		staticPrefix = strings.TrimSuffix(staticPrefix, "/")
+		if staticPrefix == "" || staticPrefix == dir || strings.HasPrefix(staticPrefix, dir+"/") || strings.HasPrefix(dir, staticPrefix+"/") {
 			return true
 		}
 	}
@@ -155,25 +274,40 @@ func isIgnored(relSlash string, patterns []string) bool {
 // hashing: a size+mtime cache can miss same-size edits whose mtime was
 // preserved (cp -p, tar extraction, agents calling utime). Correctness of
 // the recorded timeline matters more than the extra read; the store dedups
-// unchanged contents, and store.PutFile hashes before copying. Note that
+// unchanged contents, and store.PutFile hashes the exact bytes it stores.
+// Changes visible through file identity, size, mode, or mtime abort this
+// capture instead of appearing as a false deletion. A concurrent writer that
+// preserves all those fields can still race the read. Note that
 // polling still cannot capture intermediate states that begin and end
 // entirely between two polls — choose --interval accordingly.
 func Capture(root string, st *store.Store, prev *Manifest) (Manifest, error) {
+	return capture(root, st, prev, nil, false)
+}
+
+func captureWithIgnorePatterns(root string, st *store.Store, prev *Manifest, patterns []string) (Manifest, error) {
+	return capture(root, st, prev, patterns, true)
+}
+
+func capture(root string, st *store.Store, prev *Manifest, patterns []string, useProvidedPatterns bool) (Manifest, error) {
 	_ = prev
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return Manifest{}, err
 	}
-	patterns := LoadIgnorePatterns(root)
-	m := Manifest{Version: 1, CreatedAt: time.Now(), Files: map[string]Entry{}}
+	if !useProvidedPatterns {
+		patterns = LoadIgnorePatterns(root)
+	}
+	if err := ValidateIgnorePatterns(patterns); err != nil {
+		return Manifest{}, err
+	}
+	m := Manifest{Version: 1, CreatedAt: time.Now(), Files: map[string]Entry{}, Ignored: patterns}
 
 	err = filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
 		if err != nil {
-			// Unreadable entries (e.g. locked files during an agent run) are skipped.
-			if d != nil && d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
+			// Do not turn an unreadable or disappearing path into a false
+			// deletion in the next manifest. A caller can discard this whole
+			// capture and retry on the next poll.
+			return err
 		}
 		rel, rerr := filepath.Rel(root, p)
 		if rerr != nil || rel == "." {
@@ -181,38 +315,52 @@ func Capture(root string, st *store.Store, prev *Manifest) (Manifest, error) {
 		}
 		relSlash := filepath.ToSlash(rel)
 		if d.IsDir() {
-			if DefaultExcludeDirs[d.Name()] || isIgnored(relSlash, patterns) {
+			if DefaultExcludeDirs[d.Name()] || (isIgnored(relSlash, patterns, true) && !mayUnignoreWithin(relSlash, patterns)) {
 				return filepath.SkipDir
 			}
 			return nil
 		}
-		if isIgnored(relSlash, patterns) || IsSensitivePath(relSlash) {
+		if isIgnored(relSlash, patterns, false) || IsSensitivePath(relSlash) {
 			return nil
 		}
 		if d.Type()&os.ModeSymlink != 0 {
 			return nil // never descend into or record symlinks
 		}
-		info, ierr := d.Info()
+		if err := ValidatePath(relSlash); err != nil {
+			return fmt.Errorf("cannot record %s: %w", relSlash, err)
+		}
+		info, ierr := os.Lstat(p)
 		if ierr != nil {
-			return nil
+			return fmt.Errorf("stat %s: %w", relSlash, ierr)
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return nil // symlinks/special files are out of scope
 		}
-		entry := Entry{Size: info.Size(), Mode: uint32(info.Mode().Perm()), ModTime: info.ModTime().UnixNano()}
+		entry := Entry{}
 		if st != nil {
 			h, herr := st.PutFile(p)
 			if herr != nil {
-				return nil // file changed/vanished mid-scan; next poll catches it
+				return fmt.Errorf("snapshot %s: %w", relSlash, herr)
 			}
 			entry.Hash = h
 		} else {
 			h, herr := store.HashFile(p)
 			if herr != nil {
-				return nil
+				return fmt.Errorf("snapshot %s: %w", relSlash, herr)
 			}
 			entry.Hash = h
 		}
+		after, aerr := os.Lstat(p)
+		if aerr != nil {
+			return fmt.Errorf("stat %s after reading: %w", relSlash, aerr)
+		}
+		if after.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, after) || info.Size() != after.Size() ||
+			info.Mode() != after.Mode() || !info.ModTime().Equal(after.ModTime()) {
+			return fmt.Errorf("%s changed while taking a snapshot; retry when the write settles", relSlash)
+		}
+		entry.Size = after.Size()
+		entry.Mode = uint32(after.Mode().Perm())
+		entry.ModTime = after.ModTime().UnixNano()
 		m.Files[relSlash] = entry
 		return nil
 	})
@@ -236,12 +384,32 @@ func Diff(a, b Manifest) DiffResult {
 	}
 	for p := range a.Files {
 		if _, ok := b.Files[p]; !ok {
+			if IsIgnoredPath(p, append(b.Ignored, b.Preserve...)) {
+				continue
+			}
 			d.Deleted = append(d.Deleted, p)
 		}
 	}
 	sort.Strings(d.Added)
 	sort.Strings(d.Modified)
 	sort.Strings(d.Deleted)
+	return d
+}
+
+// DiffForRestore compares the current workspace with a target manifest while
+// honoring preserve patterns carried by intentionally partial exports.
+func DiffForRestore(target, current Manifest) DiffResult {
+	d := Diff(target, current)
+	if len(target.Preserve) == 0 && len(target.Ignored) == 0 {
+		return d
+	}
+	filtered := d.Added[:0]
+	for _, p := range d.Added {
+		if !IsIgnoredPath(p, append(target.Ignored, target.Preserve...)) {
+			filtered = append(filtered, p)
+		}
+	}
+	d.Added = filtered
 	return d
 }
 
@@ -285,13 +453,33 @@ func ValidatePath(relSlash string) error {
 	if path.IsAbs(relSlash) || strings.HasPrefix(relSlash, "/") || strings.HasPrefix(relSlash, "\\") {
 		return fmt.Errorf("absolute path %q not allowed", relSlash)
 	}
-	// Windows drive or UNC-ish paths.
-	if len(relSlash) >= 2 && relSlash[1] == ':' {
-		return fmt.Errorf("absolute path %q not allowed", relSlash)
+	// Colons are valid in some POSIX filenames but address NTFS alternate
+	// data streams on Windows; reject them so a manifest has one meaning on
+	// every supported platform.
+	if strings.Contains(relSlash, ":") {
+		return fmt.Errorf("path %q contains a colon and is not portable", relSlash)
 	}
 	for _, seg := range strings.Split(relSlash, "/") {
-		if seg == ".." || seg == "" {
+		if seg == "." || seg == ".." || seg == "" {
 			return fmt.Errorf("unsafe path %q", relSlash)
+		}
+		if strings.HasSuffix(seg, ".") || strings.HasSuffix(seg, " ") {
+			return fmt.Errorf("path %q has a component that is not portable to Windows", relSlash)
+		}
+		for _, r := range seg {
+			if r < 0x20 || strings.ContainsRune(`<>"|?*`, r) {
+				return fmt.Errorf("path %q contains a character that is not portable to Windows", relSlash)
+			}
+		}
+		deviceName := strings.ToUpper(strings.SplitN(seg, ".", 2)[0])
+		switch deviceName {
+		case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+			return fmt.Errorf("path %q contains a reserved Windows device name", relSlash)
+		}
+		if len(deviceName) == 4 &&
+			(strings.HasPrefix(deviceName, "COM") || strings.HasPrefix(deviceName, "LPT")) &&
+			deviceName[3] >= '1' && deviceName[3] <= '9' {
+			return fmt.Errorf("path %q contains a reserved Windows device name", relSlash)
 		}
 	}
 	if relSlash == ".rewind" || strings.HasPrefix(relSlash, ".rewind/") {
@@ -303,35 +491,6 @@ func ValidatePath(relSlash string) error {
 	return nil
 }
 
-// ensureNoSymlinkParent rejects a restore target whose existing parent
-// chain contains a symlink. A manifest path can look lexically safe while a
-// parent component is a symlink to outside the workspace; MkdirAll/WriteFile
-// would then follow it and write outside root. Resolved-root containment is
-// checked component by component. (Residual TOCTOU: a concurrent process
-// swapping a directory for a symlink between check and write is outside this
-// MVP's threat model — restores are not expected to race a live agent.)
-func ensureNoSymlinkParent(rootResolved, relSlash string) error {
-	parts := strings.Split(relSlash, "/")
-	cur := rootResolved
-	for _, comp := range parts[:len(parts)-1] {
-		cur = filepath.Join(cur, comp)
-		info, err := os.Lstat(cur)
-		if err != nil {
-			if os.IsNotExist(err) {
-				return nil // remaining components don't exist yet; MkdirAll creates real dirs
-			}
-			return err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			return fmt.Errorf("refusing to restore %q: %q is a symlink (would/might escape the workspace)", relSlash, comp)
-		}
-		if !info.IsDir() {
-			return fmt.Errorf("refusing to restore %q: %q is not a directory", relSlash, comp)
-		}
-	}
-	return nil
-}
-
 func applyMtime(full string, e Entry) {
 	if e.ModTime > 0 {
 		t := time.Unix(0, e.ModTime)
@@ -339,14 +498,178 @@ func applyMtime(full string, e Entry) {
 	}
 }
 
+// ValidateManifestShape rejects manifests that describe a file and one of
+// its descendants at the same time.
+func ValidateManifestShape(m Manifest) error {
+	for p := range m.Files {
+		for parent := path.Dir(p); parent != "." && parent != "/"; parent = path.Dir(parent) {
+			if _, isFile := m.Files[parent]; isFile {
+				return fmt.Errorf("manifest contains both file %q and a child path %q", parent, p)
+			}
+		}
+	}
+	return nil
+}
+
+// inspectDirectoryReplacement ensures a directory that the target snapshot
+// needs as a file contains only tracked files that this restore will remove.
+// Ignored, untracked, symlinked, or special entries make the shape change
+// unsafe and must be preserved.
+func inspectDirectoryReplacement(root, relDir string, current, target Manifest) ([]string, error) {
+	fullDir := filepath.Join(root, filepath.FromSlash(relDir))
+	var dirs []string
+	err := filepath.WalkDir(fullDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if p == fullDir {
+			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return fmt.Errorf("cannot replace directory %q with a file: it contains symlink %q", relDir, p)
+		}
+		if d.IsDir() {
+			dirs = append(dirs, p)
+			return nil
+		}
+		if !d.Type().IsRegular() {
+			return fmt.Errorf("cannot replace directory %q with a file: it contains a special file", relDir)
+		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
+		if IsIgnoredPath(relSlash, append(target.Ignored, target.Preserve...)) {
+			return fmt.Errorf("cannot replace directory %q with a file: it contains preserved path %q", relDir, relSlash)
+		}
+		if _, tracked := current.Files[relSlash]; !tracked {
+			return fmt.Errorf("cannot replace directory %q with a file: it contains untracked or ignored file %q", relDir, relSlash)
+		}
+		if _, retained := target.Files[relSlash]; retained {
+			return fmt.Errorf("cannot replace directory %q with a file: target still contains %q", relDir, relSlash)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	dirs = append(dirs, fullDir)
+	return dirs, nil
+}
+
+func validateTargetShape(root, relSlash string, current, target Manifest) ([]string, error) {
+	parts := strings.Split(relSlash, "/")
+	for i := 1; i < len(parts); i++ {
+		parent := strings.Join(parts[:i], "/")
+		full := filepath.Join(root, filepath.FromSlash(parent))
+		info, err := os.Lstat(full)
+		if os.IsNotExist(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("refusing to restore %q: parent %q is a symlink", relSlash, parent)
+		}
+		if info.IsDir() {
+			continue
+		}
+		if !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("refusing to restore %q: parent %q is not a regular file or directory", relSlash, parent)
+		}
+		if _, tracked := current.Files[parent]; !tracked {
+			return nil, fmt.Errorf("refusing to restore %q: parent file %q is untracked or ignored", relSlash, parent)
+		}
+		if IsIgnoredPath(parent, append(target.Ignored, target.Preserve...)) {
+			return nil, fmt.Errorf("refusing to restore %q: parent file %q is preserved", relSlash, parent)
+		}
+		if _, retained := target.Files[parent]; retained {
+			return nil, fmt.Errorf("manifest contains both file %q and child path %q", parent, relSlash)
+		}
+		// The tracked parent file will be removed before this child is written.
+		return nil, nil
+	}
+	full := filepath.Join(root, filepath.FromSlash(relSlash))
+	info, err := os.Lstat(full)
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if info.Mode()&os.ModeSymlink != 0 || info.Mode().IsRegular() {
+		return nil, nil
+	}
+	if info.IsDir() {
+		return inspectDirectoryReplacement(root, relSlash, current, target)
+	}
+	return nil, fmt.Errorf("refusing to restore %q: target is a special file", relSlash)
+}
+
+func writeFileAtomic(full string, data []byte, mode os.FileMode, e Entry) error {
+	tmp, err := os.CreateTemp(filepath.Dir(full), ".rewind-restore-*")
+	if err != nil {
+		return err
+	}
+	tmpPath := tmp.Name()
+	defer os.Remove(tmpPath)
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(mode); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if e.ModTime > 0 {
+		t := time.Unix(0, e.ModTime)
+		if err := tmp.Close(); err != nil {
+			return err
+		}
+		if err := os.Chtimes(tmpPath, t, t); err != nil {
+			return err
+		}
+		tmp, err = os.OpenFile(tmpPath, os.O_WRONLY, 0)
+		if err != nil {
+			return err
+		}
+	}
+	if err := tmp.Sync(); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return replaceFile(tmpPath, full)
+}
+
 // Restore makes the tree at root match manifest m: extra files are deleted,
 // missing/changed files are rewritten from the store, and permission bits
-// and mtimes are re-applied. Excluded/sensitive files (node_modules,
+// and mtimes are re-applied. Every path and blob is validated before the
+// first workspace mutation. Excluded/sensitive files (node_modules,
 // .rewindignore/.gitignore matches, .env & friends, .rewind itself) are
 // left untouched. Restoring never follows symlinks: a symlinked parent
 // aborts the restore, and a symlinked target file is unlinked and replaced
 // with a regular file (its former target is never written).
 func Restore(root string, st *store.Store, m Manifest) error {
+	return restore(root, st, m, false)
+}
+
+// RestoreRecovery reinstates a manifest captured before a rewind was
+// interrupted. Its saved ignore rules define what counted as part of that
+// pre-restore workspace even if the interrupted operation already changed
+// the live .gitignore or .rewindignore files.
+func RestoreRecovery(root string, st *store.Store, m Manifest) error {
+	return restore(root, st, m, true)
+}
+
+func restore(root string, st *store.Store, m Manifest, recovery bool) error {
+	if st == nil {
+		return fmt.Errorf("restore requires a content store")
+	}
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
@@ -355,9 +678,23 @@ func Restore(root string, st *store.Store, m Manifest) error {
 	if r, err := filepath.EvalSymlinks(root); err == nil {
 		rootResolved = r
 	}
-	// Validate everything (lexically, against user ignore rules, and
-	// against symlink parents) before touching the tree.
+	root = rootResolved
+	// Validate every path and blob before touching the workspace. This keeps
+	// malformed or incomplete snapshots from failing halfway through a restore.
 	patterns := LoadIgnorePatterns(root)
+	if recovery {
+		patterns = m.Ignored
+	}
+	if err := ValidatePreservePatterns(m.Preserve); err != nil {
+		return err
+	}
+	if err := ValidateIgnorePatterns(m.Ignored); err != nil {
+		return err
+	}
+	if err := ValidateManifestShape(m); err != nil {
+		return err
+	}
+	verified := map[string]bool{}
 	for p := range m.Files {
 		if err := ValidatePath(p); err != nil {
 			return err
@@ -365,23 +702,66 @@ func Restore(root string, st *store.Store, m Manifest) error {
 		if IsIgnoredPath(p, patterns) {
 			return fmt.Errorf("path %q is matched by .gitignore/.rewindignore; refusing to restore an explicitly ignored file", p)
 		}
-		if err := ensureNoSymlinkParent(rootResolved, p); err != nil {
-			return err
+		if IsIgnoredPath(p, append(m.Ignored, m.Preserve...)) {
+			return fmt.Errorf("path %q is also marked for preservation", p)
+		}
+		en := m.Files[p]
+		if !store.ValidHash(en.Hash) {
+			return fmt.Errorf("restoring %s: invalid blob hash", p)
+		}
+		if !verified[en.Hash] {
+			if err := st.Verify(en.Hash); err != nil {
+				return fmt.Errorf("preflighting %s: %w", p, err)
+			}
+			verified[en.Hash] = true
 		}
 	}
-	current, err := Capture(root, nil, nil)
+	var current Manifest
+	if recovery {
+		current, err = captureWithIgnorePatterns(root, nil, nil, m.Ignored)
+	} else {
+		current, err = Capture(root, nil, nil)
+	}
 	if err != nil {
 		return err
+	}
+	var replaceDirs []string
+	for p := range m.Files {
+		dirs, err := validateTargetShape(rootResolved, p, current, m)
+		if err != nil {
+			return err
+		}
+		replaceDirs = append(replaceDirs, dirs...)
 	}
 	// Delete files that are not part of the target manifest.
 	var empties []string
 	for p := range current.Files {
 		if _, ok := m.Files[p]; !ok {
+			if IsIgnoredPath(p, append(m.Ignored, m.Preserve...)) {
+				continue
+			}
 			full := filepath.Join(root, filepath.FromSlash(p))
 			if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
 				return fmt.Errorf("removing %s: %w", p, err)
 			}
 			empties = append(empties, filepath.Dir(full))
+		}
+	}
+	empties = append(empties, replaceDirs...)
+	sort.Slice(empties, func(i, j int) bool { return len(empties[i]) > len(empties[j]) })
+	seenDirs := map[string]bool{}
+	replacementDirs := map[string]bool{}
+	for _, d := range replaceDirs {
+		replacementDirs[filepath.Clean(d)] = true
+	}
+	for _, d := range empties {
+		d = filepath.Clean(d)
+		if d == root || seenDirs[d] || !strings.HasPrefix(d, root+string(filepath.Separator)) {
+			continue
+		}
+		seenDirs[d] = true
+		if err := os.Remove(d); err != nil && !os.IsNotExist(err) && replacementDirs[d] {
+			return fmt.Errorf("preparing file target at %s: %w", d, err)
 		}
 	}
 	// Write files whose content differs.
@@ -397,8 +777,8 @@ func Restore(root string, st *store.Store, m Manifest) error {
 		if !strings.HasPrefix(full, root+string(filepath.Separator)) && full != root {
 			return fmt.Errorf("path %q escapes workspace", p)
 		}
-		// Never write through a symlink file: unlink it and write a regular
-		// file instead (the link's former target stays untouched).
+		// Never write through a symlink file: remove the link, then atomically
+		// install a regular file (the link's former target stays untouched).
 		if li, err := os.Lstat(full); err == nil && li.Mode()&os.ModeSymlink != 0 {
 			if err := os.Remove(full); err != nil {
 				return fmt.Errorf("removing symlink %s: %w", p, err)
@@ -423,24 +803,8 @@ func Restore(root string, st *store.Store, m Manifest) error {
 		if mode == 0 {
 			mode = 0o644
 		}
-		if err := os.WriteFile(full, data, mode); err != nil {
+		if err := writeFileAtomic(full, data, mode, want); err != nil {
 			return fmt.Errorf("writing %s: %w", p, err)
-		}
-		if want.Mode != 0 {
-			// WriteFile's perm only applies on creation; an existing file
-			// keeps its old permissions, so set the recorded mode explicitly.
-			_ = os.Chmod(full, mode)
-		}
-		applyMtime(full, want)
-	}
-	// Remove directories left empty by deletions (best effort).
-	sort.Sort(sort.Reverse(sort.StringSlice(empties)))
-	for _, d := range empties {
-		for d != root && strings.HasPrefix(d, root) {
-			if err := os.Remove(d); err != nil {
-				break
-			}
-			d = filepath.Dir(d)
 		}
 	}
 	return nil

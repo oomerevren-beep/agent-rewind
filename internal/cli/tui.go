@@ -64,7 +64,12 @@ func (e env) execUIAction(a *uiAction, stdin io.Reader, stdout, stderr io.Writer
 	case "show":
 		return code(e.cmdShow([]string{disp}, stdout), stderr)
 	case "rewind":
-		if err := e.restoreWithBackup(runs, a.step, a.step.ID()); err != nil {
+		current, plan, err := e.makeRewindPlan(a.step.Manifest)
+		if err == nil {
+			writeRewindPlan(stdout, disp, plan, a.step.Manifest)
+			err = e.restoreWithBackup(runs, a.step, a.step.ID(), &current)
+		}
+		if err != nil {
 			fmt.Fprintf(stderr, "rewind: %v\n", err)
 			return 1
 		}
@@ -74,7 +79,12 @@ func (e env) execUIAction(a *uiAction, stdin io.Reader, stdout, stderr io.Writer
 		if len(a.command) == 0 {
 			return 0
 		}
-		if err := e.restoreWithBackup(runs, a.step, a.step.ID()); err != nil {
+		current, plan, err := e.makeRewindPlan(a.step.Manifest)
+		if err == nil {
+			writeRewindPlan(stdout, disp, plan, a.step.Manifest)
+			err = e.restoreWithBackup(runs, a.step, a.step.ID(), &current)
+		}
+		if err != nil {
 			fmt.Fprintf(stderr, "rewind: %v\n", err)
 			return 1
 		}
