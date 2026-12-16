@@ -66,6 +66,120 @@ func runJSON(t *testing.T, runID string) []byte {
 	return b
 }
 
+func stepJSON(t *testing.T, runID string, idx int, files map[string]snapshot.Entry) []byte {
+	t.Helper()
+	b, _ := json.Marshal(session.Step{RunID: runID, Index: idx, CreatedAt: time.Now(),
+		Manifest: snapshot.Manifest{Version: 1, Files: files}})
+	return b
+}
+
+func envelopeFor(t *testing.T, run session.Run, step session.Step) []byte {
+	t.Helper()
+	b, _ := json.Marshal(bundleMeta{Format: bundleFormat, ExportedAt: time.Now(), Run: run, Step: step})
+	return b
+}
+
+func sha256Hex(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestImportRejectsMissingBlob(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	present := "present-content"
+	presentHash := sha256Hex(present)
+	missingHash := sha256Hex("missing-content")
+	files := map[string]snapshot.Entry{
+		"a.txt": {Hash: presentHash, Size: int64(len(present)), Mode: 0o644},
+		"b.txt": {Hash: missingHash, Size: 15, Mode: 0o644},
+	}
+	run := session.Run{ID: "runmiss1", Command: []string{"agent"}, StartedAt: time.Now()}
+	step := session.Step{RunID: "runmiss1", Index: 1, CreatedAt: time.Now(),
+		Manifest: snapshot.Manifest{Version: 1, Files: files}}
+	bundle := makeBundle(t, []zipEntry{
+		{"rewind-session.json", envelopeFor(t, run, step)},
+		{"runs/runmiss1/run.json", runJSON(t, "runmiss1")},
+		{"runs/runmiss1/steps/0001.json", stepJSON(t, "runmiss1", 1, files)},
+		{"blobs/" + presentHash[:2] + "/" + presentHash, []byte(present)},
+	})
+	var out, errBuf bytes.Buffer
+	code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf)
+	if code == 0 {
+		t.Fatalf("bundle referencing a missing blob must be rejected:\n%s", out.String())
+	}
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	if st.Has(presentHash) {
+		t.Fatal("rejected bundle must not commit any blob")
+	}
+	if _, err := os.Stat(filepath.Join(root, ".rewind", "runs", "runmiss1")); !os.IsNotExist(err) {
+		t.Fatal("rejected bundle must not install the run")
+	}
+}
+
+func TestImportRejectsEnvelopeStepMismatch(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	run := session.Run{ID: "runenvm1", Command: []string{"agent"}, StartedAt: time.Now()}
+	// envelope claims step 7, staged steps only contain step 1
+	step7 := session.Step{RunID: "runenvm1", Index: 7, CreatedAt: time.Now(),
+		Manifest: snapshot.Manifest{Version: 1, Files: map[string]snapshot.Entry{}}}
+	bundle := makeBundle(t, []zipEntry{
+		{"rewind-session.json", envelopeFor(t, run, step7)},
+		{"runs/runenvm1/run.json", runJSON(t, "runenvm1")},
+		{"runs/runenvm1/steps/0001.json", stepJSON(t, "runenvm1", 1, map[string]snapshot.Entry{})},
+	})
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf); code == 0 {
+		t.Fatalf("envelope step with no matching staged step must be rejected:\n%s", out.String())
+	}
+}
+
+func TestImportRejectsRunJSONMismatch(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	run := session.Run{ID: "runx1", Command: []string{"agent"}, StartedAt: time.Now()}
+	step := session.Step{RunID: "runx1", Index: 1, CreatedAt: time.Now(),
+		Manifest: snapshot.Manifest{Version: 1, Files: map[string]snapshot.Entry{}}}
+	bundle := makeBundle(t, []zipEntry{
+		{"rewind-session.json", envelopeFor(t, run, step)},
+		{"runs/runx1/run.json", runJSON(t, "otherrun9")}, // ID disagrees with envelope/dir
+		{"runs/runx1/steps/0001.json", stepJSON(t, "runx1", 1, map[string]snapshot.Entry{})},
+	})
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf); code == 0 {
+		t.Fatalf("run.json/envelope id mismatch must be rejected:\n%s", out.String())
+	}
+}
+
+func TestImportAcceptsBlobAlreadyInLocalStore(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"init"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("init: %s", errBuf.String())
+	}
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	h, _ := st.Put([]byte("already-local"))
+	files := map[string]snapshot.Entry{"a.txt": {Hash: h, Size: 13, Mode: 0o644}}
+	run := session.Run{ID: "runlocal1", Command: []string{"agent"}, StartedAt: time.Now()}
+	step := session.Step{RunID: "runlocal1", Index: 1, CreatedAt: time.Now(),
+		Manifest: snapshot.Manifest{Version: 1, Files: files}}
+	// bundle deliberately contains NO blob entries: the local store has it
+	bundle := makeBundle(t, []zipEntry{
+		{"rewind-session.json", envelopeFor(t, run, step)},
+		{"runs/runlocal1/run.json", runJSON(t, "runlocal1")},
+		{"runs/runlocal1/steps/0001.json", stepJSON(t, "runlocal1", 1, files)},
+	})
+	out.Reset()
+	if code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("import with locally-present blob must succeed:\n%s\n%s", out.String(), errBuf.String())
+	}
+	if _, err := os.Stat(filepath.Join(root, ".rewind", "runs", "runlocal1", "run.json")); err != nil {
+		t.Fatalf("run not installed: %v", err)
+	}
+}
+
 func countFiles(t *testing.T, root string) int {
 	t.Helper()
 	n := 0

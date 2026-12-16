@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -180,6 +181,19 @@ func copyLimited(dst io.Writer, src io.Reader, limit int64, what string) (int64,
 	return n, nil
 }
 
+func manifestsEqual(a, b snapshot.Manifest) bool {
+	if len(a.Files) != len(b.Files) {
+		return false
+	}
+	for p, ea := range a.Files {
+		eb, ok := b.Files[p]
+		if !ok || ea != eb {
+			return false
+		}
+	}
+	return true
+}
+
 func validateManifest(m snapshot.Manifest, where string) error {
 	for p, en := range m.Files {
 		if err := snapshot.ValidatePath(p); err != nil {
@@ -310,10 +324,23 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 		return err
 	}
 	stagedRun := filepath.Join(staging, "runs", meta.Run.ID)
-	if _, err := os.Stat(filepath.Join(stagedRun, "run.json")); err != nil {
+	runJSONBytes, err := os.ReadFile(filepath.Join(stagedRun, "run.json"))
+	if err != nil {
 		return fmt.Errorf("bundle is missing runs/%s/run.json", meta.Run.ID)
 	}
+	var stagedRunRec session.Run
+	if err := json.Unmarshal(runJSONBytes, &stagedRunRec); err != nil {
+		return fmt.Errorf("bad run.json: %w", err)
+	}
+	if stagedRunRec.ID != meta.Run.ID {
+		return fmt.Errorf("run.json id %q does not match envelope run %q", stagedRunRec.ID, meta.Run.ID)
+	}
+	if len(stagedRunRec.Command) == 0 {
+		return fmt.Errorf("run.json has no command")
+	}
 	stepFiles, _ := filepath.Glob(filepath.Join(stagedRun, "steps", "*.json"))
+	var stagedSteps []session.Step
+	seenIdx := map[int]bool{}
 	for _, sf := range stepFiles {
 		b, err := os.ReadFile(sf)
 		if err != nil {
@@ -323,10 +350,36 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 		if err := json.Unmarshal(b, &s); err != nil {
 			return fmt.Errorf("bad step file %s: %w", filepath.Base(sf), err)
 		}
+		fileIdx, ferr := strconv.Atoi(strings.TrimSuffix(filepath.Base(sf), ".json"))
+		if ferr != nil || s.Index != fileIdx {
+			return fmt.Errorf("step file %s has mismatched index %d", filepath.Base(sf), s.Index)
+		}
+		if seenIdx[s.Index] {
+			return fmt.Errorf("duplicate step index %d", s.Index)
+		}
+		seenIdx[s.Index] = true
+		if s.RunID != meta.Run.ID {
+			return fmt.Errorf("step %d belongs to run %q, not %q", s.Index, s.RunID, meta.Run.ID)
+		}
 		if err := validateManifest(s.Manifest, "step "+filepath.Base(sf)); err != nil {
 			return err
 		}
+		stagedSteps = append(stagedSteps, s)
 	}
+	// The envelope's exported step must be one of the staged steps, verbatim.
+	envStepFound := false
+	for _, s := range stagedSteps {
+		if s.Index == meta.Step.Index && s.RunID == meta.Step.RunID {
+			if !manifestsEqual(s.Manifest, meta.Step.Manifest) {
+				return fmt.Errorf("envelope step %s does not match staged step manifest", meta.Step.ID())
+			}
+			envStepFound = true
+		}
+	}
+	if !envStepFound {
+		return fmt.Errorf("envelope step %s (index %d) not found among staged steps", meta.Step.ID(), meta.Step.Index)
+	}
+	stagedBlobSet := map[string]bool{}
 	for _, bf := range blobFiles {
 		base := filepath.Base(bf)
 		if !store.ValidHash(base) {
@@ -338,6 +391,24 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 		}
 		if actual != base {
 			return fmt.Errorf("blob %s does not match its content hash", base)
+		}
+		stagedBlobSet[base] = true
+	}
+	// Completeness: every blob any manifest references must be in the
+	// bundle or already in the local store — otherwise the imported run
+	// would be unrestorable. Checked before anything is committed.
+	referenced := map[string]bool{}
+	for _, s := range stagedSteps {
+		for _, en := range s.Manifest.Files {
+			referenced[en.Hash] = true
+		}
+	}
+	for _, en := range meta.Step.Manifest.Files {
+		referenced[en.Hash] = true
+	}
+	for h := range referenced {
+		if !stagedBlobSet[h] && !e.st.Has(h) {
+			return fmt.Errorf("manifest references missing blob %s (not in bundle or local store)", h[:12]+"…")
 		}
 	}
 
