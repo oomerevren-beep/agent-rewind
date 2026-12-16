@@ -11,7 +11,7 @@ go build -o rewind .          # or: go install .
 go test ./...                 # unit tests + end-to-end scenario
 ```
 
-Requirements: Go 1.21+ (CI runs the latest stable). No other dependencies at
+Requirements: Go 1.24.2+ (matches `go.mod`; CI runs the latest stable). No other dependencies at
 runtime; the binary is self-contained.
 
 ## Workflow

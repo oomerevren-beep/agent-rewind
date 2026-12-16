@@ -57,7 +57,17 @@ Adım kimliği: koşu scope'unda artan numara (`3`) veya global kısaltılabilir
 
 ## Bilinen sınırlar (dürüst MVP notu)
 - Adım çözünürlüğü polling aralığı kadardır (ajan içi "düşünme" adımları yakalanmaz; dosya durumu yakalanır).
-- Çok büyük repolarda (GB'lar) tam tarama pahalıdır — hash'ler mtime+size önbelleğiyle ucuzlatılır, yine de
-  `node_modules` vb. hariç tutulur.
+- Çok büyük repolarda (GB'lar) tam tarama pahalıdır — her tarama içerikleri akışla yeniden hash'ler
+  (mtime+size önbelleği bilinçli olarak yok: aynı boyutlu, mtime'ı korunmuş değişim kaçırılmamalı),
+  yine de `node_modules` vb. hariç tutulur.
 - SQLite yok; JSON manifest'ler MVP için yeterli, ölçekte sorun olursa gömülü store'a geçilir.
 - İkili/sembolik link dosyalar: içerik hash'lenir, link hedefi restore'da aynen yazılmaz (MVP sınırı).
+
+## Sertleştirme notları (dış inceleme sonrası)
+- Restore symlink üzerinden dışarı yazmaz: üst dizin zincirinde symlink varsa restore reddedilir;
+  hedef dosya symlink ise unlink edilip düzenli dosya olarak yazılır (hedefe asla yazılmaz).
+- Dosya izin bitleri ve mtime restore'da geri uygulanır; diff mode-only değişikliği de yakalar.
+- Gizli dosya adları (`.env`, `*.key`/`*.pem`, `id_rsa`…) varsayılan olarak hiç yakalanmaz;
+  `.gitignore` desenleri de saygı görür. Export hassas yol içeriyorsa uyarır.
+- Bundle import boyut/adet sınırlarıyla staging alanında doğrulanır; doğrulanmadan store'a yazılmaz.
+- `rewind prune` referanssız blob'ları temizler; `rewind doctor` hassas geçmiş + kullanılmayan blob uyarır.

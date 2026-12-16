@@ -1,6 +1,6 @@
 // agent-rewind: a time machine for autonomous coding agents.
-// Records every file change and terminal step of a wrapped agent run and
-// lets you rewind to any step — or fork from it with a different command.
+// Records filesystem snapshots and terminal output of a wrapped agent run
+// and lets you rewind to any step — or fork from it with a different command.
 package main
 
 import (

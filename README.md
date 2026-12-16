@@ -5,7 +5,7 @@
 
 **Your coding agent just ran for 15 minutes and broke the project at step 8. Rewind to step 7 — and fork from there with a different model.**
 
-`agent-rewind` records every file change and terminal step of an autonomous coding agent run, locally, and lets you:
+`agent-rewind` records the workspace state after every burst of file changes (polled at `--interval`) plus the terminal output of an autonomous coding agent run, locally, and lets you:
 
 - **rewind** the workspace to any recorded step with one command,
 - **fork** from that step and continue with a different model or prompt,
@@ -44,7 +44,7 @@ Observability tools show you API logs and token spend — they can't restore you
 Single static binary, zero runtime dependencies:
 
 ```sh
-# from source (Go 1.21+)
+# from source (Go 1.24.2+, matching go.mod)
 go install github.com/oomerevren-beep/agent-rewind@latest
 
 # or download a release binary for your platform from GitHub Releases
@@ -93,10 +93,10 @@ your code ──► agent process ──► files change on disk
 
 - **Content-addressable store:** identical file contents are stored once, whatever the step count. No git required, no commits, nothing leaves your machine.
 - **Manifests, not diffs:** each step stores the full path→hash map, so restoring any step is exact (added files removed, deleted files revived).
-- **Polling steps:** step granularity is `--interval` (default `1s`); unchanged files reuse hashes via a size+mtime cache, so polling a medium repo is cheap.
-- **Bundles:** `export` packs a run's manifests, blobs and terminal log into one `.tar.gz` (format `rewind-session/1`); `import` verifies every blob's hash before installing the run.
+- **Polling steps:** step granularity is `--interval` (default `1s`); each poll re-hashes file contents by streaming — deliberately no size+mtime cache, because a same-size edit whose mtime was preserved must not be missed. Unchanged contents are deduped in the store, so the repeated cost is hashing, not storage. States that begin and end entirely between two polls are not captured — lower `--interval` when that matters.
+- **Bundles:** `export` packs a whole run — all step manifests, referenced blobs and the terminal log — into one `.tar.gz` (format `rewind-session/1`), and warns when sensitive-looking paths are included. `import` treats bundles as untrusted: compressed/uncompressed size and entry-count limits apply, everything is staged and fully validated (envelope, manifest paths, blob hashes) before anything reaches the store.
 
-Default exclusions: `.git`, `.rewind`, `node_modules`, `.venv`, `target`, `dist`, `build`, `__pycache__`, … — plus anything matched by lines in `.rewindignore` (gitignore-style, e.g. `*.log`).
+Default exclusions: `.git`, `.rewind`, `node_modules`, `.venv`, `target`, `dist`, `build`, `__pycache__`, … — plus anything matched by lines in `.rewindignore` or `.gitignore` (gitignore-style, e.g. `*.log`; simplified matcher). Credential-looking files are **never captured**: `.env*` (except `.env.example`-style templates), `*.key`, `*.pem`, `*.p12`, `*.pfx`, `id_rsa`/`id_ed25519`/…, `.npmrc`, `.netrc`. Restores likewise never touch them. `rewind doctor` warns if an older capture contains such paths.
 
 ## Commands
 
@@ -111,7 +111,8 @@ Default exclusions: `.git`, `.rewind`, `node_modules`, `.venv`, `target`, `dist`
 | `rewind ui` | Interactive timeline picker (full-screen TUI on a terminal) |
 | `rewind export <step> [--out f]` | Shareable `.rewind.tar.gz` session bundle |
 | `rewind import <bundle>` | Verify + install a bundle's run and blobs |
-| `rewind init` / `rewind doctor` | Initialize `.rewind/` / verify store integrity |
+| `rewind init` / `rewind doctor` | Initialize `.rewind/` / verify store integrity (+ warnings) |
+| `rewind prune [--dry-run]` | Delete blobs no manifest references (store GC) |
 
 Run from your project root. Try the bundled demo (needs Go):
 
@@ -122,7 +123,7 @@ Run from your project root. Try the bundled demo (needs Go):
 
 ## Honest limitations (MVP)
 
-- Step resolution is the polling interval — we capture *filesystem states*, not the agent's internal reasoning tokens. (Agent-native hooks/MCP capture is on the roadmap.)
+- Step resolution is the polling interval — we capture *filesystem states*, not the agent's internal reasoning tokens, and intermediate states that start and finish within one interval are missed. (Agent-native hooks/MCP capture is on the roadmap.)
 - The wrapped command's stdout is piped (not a PTY), so interactive TUIs run by the agent may look plainer. Scriptable agents (`claude -p`, `codex exec`, …) work great.
 - Symlinked files are skipped; very large files are hashed in full on first sight.
 - Run `rewind` from the project root (one workspace per `.rewind/`).

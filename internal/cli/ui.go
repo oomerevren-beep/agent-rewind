@@ -86,6 +86,7 @@ func (e env) cmdUIPrompt(stdin io.Reader, stdout, stderr io.Writer) int {
 				fmt.Fprintf(stderr, "rewind: %v\n", err)
 				continue
 			}
+			fmt.Fprintf(stdout, "fork: workspace at step %s; starting: %s\n", session.DisplayID(runs, target), cmdline)
 			_, _, _ = ExecuteRun(e.root, e.rwDir, e.st, parts, RunOptions{
 				ParentStep: target.ID(), Stdin: reader, Stdout: stdout, Stderr: stderr,
 			})

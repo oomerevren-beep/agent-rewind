@@ -102,6 +102,7 @@ func TestEndToEnd(t *testing.T) {
 	proj := t.TempDir()
 	writeFile(t, proj, "main.txt", "original main\n")
 	writeFile(t, proj, "todelete.txt", "precious\n")
+	writeFile(t, proj, ".env", "SECRET=baseline\n") // sensitive: must never be captured/restored
 	r := runner{t: t, bin: rewindBin, proj: proj}
 
 	// init + recorded run
@@ -139,6 +140,9 @@ func TestEndToEnd(t *testing.T) {
 	assertAbsent(t, proj, "step1.txt")
 	assertAbsent(t, proj, "wrong.txt")
 	assertAbsent(t, proj, "step2.txt")
+	// .env was never tracked, so rewind must leave it exactly as-is
+	assertFile(t, proj, ".env", "SECRET=baseline\n")
+	writeFile(t, proj, ".env", "SECRET=changed\n")
 
 	// the pre-rewind state was auto-saved as a backup run (r2): undo the rewind
 	if lst := r.must("list"); !strings.Contains(lst, "auto-backup") && !strings.Contains(lst, "rewind goto 1") {
@@ -147,6 +151,7 @@ func TestEndToEnd(t *testing.T) {
 	r.must("r2s1", "--yes")
 	assertFile(t, proj, "main.txt", "modified by agent (wrong direction)\n")
 	assertFile(t, proj, "wrong.txt", "this file should not exist after rewind\n")
+	assertFile(t, proj, ".env", "SECRET=changed\n") // still untouched by restore
 
 	// fork from r1s2 (just after step1.txt was created), re-running the agent
 	out, code = r.run("fork", "r1s2", "--", fakeBin)
@@ -189,6 +194,12 @@ func TestEndToEnd(t *testing.T) {
 	out, code = r.runEnv(nil, "q\n", "ui")
 	if code != 0 || !strings.Contains(out, "timeline") {
 		t.Fatalf("ui prompt smoke: exit %d\n%s", code, out)
+	}
+	// UI fork with a quoted argument: the quote must group "hello world"
+	// into ONE argv entry, and the fork must execute.
+	out, code = r.runEnv(nil, "1\n3\n"+fakeBin+" \"hello world\"\nq\n", "ui")
+	if code != 0 || !strings.Contains(out, "fork: workspace at step") {
+		t.Fatalf("ui quoted fork: exit %d\n%s", code, out)
 	}
 	out, code = r.runEnv([]string{"FAKEAGENT_EXIT=3"}, "", "run", "--", fakeBin)
 	if code != 3 {
