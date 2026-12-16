@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -33,6 +34,7 @@ Usage:
   rewind import <file.rewind.tar.gz>                            import a bundle
   rewind init                                                   create .rewind/ in this directory
   rewind doctor                                                 verify store integrity
+  rewind prune [--dry-run]                                      delete unreferenced blobs
   rewind version
 
 Steps are addressed as:  3            (step 3 of the latest run)
@@ -109,6 +111,8 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return code(e.cmdImport(rest, stdout), stderr)
 	case "doctor":
 		return code(e.cmdDoctor(stdout), stderr)
+	case "prune":
+		return code(e.cmdPrune(rest, stdout), stderr)
 	default:
 		// Bare step reference: `rewind 3` / `rewind r2s1 --yes`
 		if ref, yes, ok := parseBareRef(cmd, rest); ok {
@@ -155,6 +159,7 @@ type flagArgs struct {
 	interval time.Duration
 	out      string
 	yes      bool
+	dryRun   bool
 	rest     []string
 	afterDD  []string
 }
@@ -170,6 +175,9 @@ func parseFlags(args []string) flagArgs {
 			return f
 		case a == "--yes", a == "-y":
 			f.yes = true
+			i++
+		case a == "--dry-run":
+			f.dryRun = true
 			i++
 		case a == "--name" && i+1 < len(args):
 			f.name = args[i+1]
@@ -508,6 +516,42 @@ func (e env) cmdDoctor(stdout io.Writer) error {
 	check(missing == 0, fmt.Sprintf("all %d referenced blobs present (missing: %d)", len(hashes), missing))
 	check(corrupt == 0, fmt.Sprintf("blob contents intact (corrupt: %d)", corrupt))
 	check(true, fmt.Sprintf("%d run(s), %d step(s) recorded", len(runs), steps))
+	// Sensitive-looking paths recorded by older captures (current captures
+	// exclude them by default). Warning only — doctor still passes.
+	sensitive := map[string]bool{}
+	for _, r := range runs {
+		for _, s := range r.Steps {
+			for p := range s.Manifest.Files {
+				if snapshot.IsSensitivePath(p) {
+					sensitive[p] = true
+				}
+			}
+		}
+	}
+	if len(sensitive) > 0 {
+		names := make([]string, 0, len(sensitive))
+		for p := range sensitive {
+			names = append(names, p)
+		}
+		sort.Strings(names)
+		shown := names
+		suffix := ""
+		if len(shown) > 5 {
+			shown = shown[:5]
+			suffix = " …"
+		}
+		fmt.Fprintf(stdout, "[warn] %d sensitive-looking tracked file(s) in session history: %s%s\n (excluded from new captures; treat bundles containing them as secret)\n", len(names), strings.Join(shown, ", "), suffix)
+	}
+	inv := e.blobInventory()
+	unref := 0
+	for h := range inv {
+		if !hashes[h] {
+			unref++
+		}
+	}
+	if len(inv) > 0 {
+		check(true, fmt.Sprintf("store holds %d blob(s), %d unreferenced (see `rewind prune`)", len(inv), unref))
+	}
 	if failed {
 		return fmt.Errorf("doctor found problems")
 	}

@@ -106,6 +106,7 @@ type tuiModel struct {
 	input      textinput.Model
 	w, h       int
 	action     *uiAction
+	forkErr    string
 }
 
 var menuItems = []string{"rewind workspace here", "show details", "fork: rewind + run new command", "back"}
@@ -178,11 +179,16 @@ func (m tuiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Quit
 			}
 		case modeFork:
+			m.forkErr = ""
 			switch msg.String() {
 			case "esc":
 				m.mode = modeMenu
 			case "enter":
-				parts := strings.Fields(m.input.Value())
+				parts, serr := splitCommandLine(m.input.Value())
+				if serr != nil {
+					m.forkErr = serr.Error() + " (check quotes)"
+					break
+				}
 				if len(parts) == 0 {
 					m.mode = modeMenu
 					break
@@ -249,8 +255,11 @@ func (m tuiModel) View() string {
 		b.WriteString("\nenter: confirm · esc: back\n")
 	case modeFork:
 		s := m.cur()
-		fmt.Fprintf(&b, "fork from step %s — type the new command:\n\n  %s\n\nenter: run (workspace is rewound first) · esc: cancel\n",
+		fmt.Fprintf(&b, "fork from step %s — type the new command (quotes group arguments):\n\n  %s\n\nenter: run (workspace is rewound first) · esc: cancel\n",
 			session.DisplayID(m.runs, s), m.input.View())
+		if m.forkErr != "" {
+			b.WriteString("\n\x1b[31m" + m.forkErr + "\x1b[0m\n")
+		}
 	}
 	return b.String()
 }

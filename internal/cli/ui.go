@@ -76,7 +76,11 @@ func (e env) cmdUIPrompt(stdin io.Reader, stdout, stderr io.Writer) int {
 				fmt.Fprintln(stdout, "cancelled")
 				continue
 			}
-			parts := strings.Fields(cmdline)
+			parts, serr := splitCommandLine(cmdline)
+			if serr != nil || len(parts) == 0 {
+				fmt.Fprintf(stdout, "invalid command (%v) — quote arguments with \"...\"; cancelled\n", serr)
+				continue
+			}
 			runs, _ = e.loadRuns()
 			if err := e.restoreWithBackup(runs, target, target.ID()); err != nil {
 				fmt.Fprintf(stderr, "rewind: %v\n", err)
