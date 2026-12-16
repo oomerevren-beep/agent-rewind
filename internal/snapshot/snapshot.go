@@ -48,9 +48,8 @@ var DefaultExcludeDirs = map[string]bool{
 	"build": true, "__pycache__": true, ".idea": true, ".tox": true,
 }
 
-// LoadIgnorePatterns reads .rewindignore (one pattern per line, # comments).
-func LoadIgnorePatterns(root string) []string {
-	b, err := os.ReadFile(filepath.Join(root, ".rewindignore"))
+func readIgnoreFile(path string) []string {
+	b, err := os.ReadFile(path)
 	if err != nil {
 		return nil
 	}
@@ -65,7 +64,49 @@ func LoadIgnorePatterns(root string) []string {
 	return out
 }
 
+// LoadIgnorePatterns reads .rewindignore plus .gitignore (one pattern per
+// line, # comments, simplified gitignore semantics). Honoring .gitignore
+// keeps typically-ignored files (build output, local secrets) out of the
+// store and out of restore's deletion path.
+func LoadIgnorePatterns(root string) []string {
+	out := readIgnoreFile(filepath.Join(root, ".rewindignore"))
+	out = append(out, readIgnoreFile(filepath.Join(root, ".gitignore"))...)
+	return out
+}
+
+// IsSensitivePath reports whether a path looks like credential material that
+// must never be captured into the store or exported in a bundle by default:
+// .env files (except .example/.sample/.template templates), private keys and
+// certificates, and well-known credential files.
+func IsSensitivePath(relSlash string) bool {
+	base := strings.ToLower(path.Base(relSlash))
+	switch base {
+	case ".env", ".envrc", ".npmrc", ".netrc", ".pypirc",
+		"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
+		"credentials.json", "secrets.json":
+		return true
+	}
+	if strings.HasPrefix(base, ".env.") {
+		for _, ok := range []string{".example", ".sample", ".template", ".dist", ".md"} {
+			if strings.HasSuffix(base, ok) {
+				return false // documented template, not a live secret file
+			}
+		}
+		return true
+	}
+	for _, suf := range []string{".pem", ".key", ".p12", ".pfx"} {
+		if strings.HasSuffix(base, suf) {
+			return true
+		}
+	}
+	if strings.HasSuffix(base, ".pub") {
+		return false // public keys are public
+	}
+	return false
+}
+
 func matchPattern(pattern, relSlash string) bool {
+	pattern = strings.TrimPrefix(pattern, "/")
 	if matched, _ := path.Match(pattern, relSlash); matched {
 		return true
 	}
@@ -97,9 +138,16 @@ func isIgnored(relSlash string, patterns []string) bool {
 
 // Capture walks root and records every non-excluded file.
 // If st is non-nil, file contents are stored in the content-addressable store.
-// If prev is non-nil, entries with unchanged size+mtime reuse their hash
-// without re-reading the file (polling fast path).
+//
+// prev is accepted for API compatibility but deliberately NOT used to skip
+// hashing: a size+mtime cache can miss same-size edits whose mtime was
+// preserved (cp -p, tar extraction, agents calling utime). Correctness of
+// the recorded timeline matters more than the extra read; the store dedups
+// unchanged contents, and store.PutFile hashes before copying. Note that
+// polling still cannot capture intermediate states that begin and end
+// entirely between two polls — choose --interval accordingly.
 func Capture(root string, st *store.Store, prev *Manifest) (Manifest, error) {
+	_ = prev
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return Manifest{}, err
@@ -126,26 +174,20 @@ func Capture(root string, st *store.Store, prev *Manifest) (Manifest, error) {
 			}
 			return nil
 		}
-		if isIgnored(relSlash, patterns) {
+		if isIgnored(relSlash, patterns) || IsSensitivePath(relSlash) {
 			return nil
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil // never descend into or record symlinks
 		}
 		info, ierr := d.Info()
 		if ierr != nil {
 			return nil
 		}
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
-			return nil // symlinks/special files are out of MVP scope
+			return nil // symlinks/special files are out of scope
 		}
 		entry := Entry{Size: info.Size(), Mode: uint32(info.Mode().Perm()), ModTime: info.ModTime().UnixNano()}
-		if prev != nil {
-			if pe, ok := prev.Files[relSlash]; ok && pe.Size == entry.Size && pe.ModTime == entry.ModTime {
-				if st == nil || st.Has(pe.Hash) {
-					entry.Hash = pe.Hash
-					m.Files[relSlash] = entry
-					return nil
-				}
-			}
-		}
 		if st != nil {
 			h, herr := st.PutFile(p)
 			if herr != nil {
@@ -175,7 +217,8 @@ func Diff(a, b Manifest) DiffResult {
 		ae, ok := a.Files[p]
 		if !ok {
 			d.Added = append(d.Added, p)
-		} else if ae.Hash != be.Hash {
+		} else if ae.Hash != be.Hash || (ae.Mode != 0 && be.Mode != 0 && ae.Mode != be.Mode) {
+			// Permission-only changes (e.g. chmod +x) are real changes too.
 			d.Modified = append(d.Modified, p)
 		}
 	}
@@ -213,17 +256,65 @@ func ValidatePath(relSlash string) error {
 	return nil
 }
 
+// ensureNoSymlinkParent rejects a restore target whose existing parent
+// chain contains a symlink. A manifest path can look lexically safe while a
+// parent component is a symlink to outside the workspace; MkdirAll/WriteFile
+// would then follow it and write outside root. Resolved-root containment is
+// checked component by component. (Residual TOCTOU: a concurrent process
+// swapping a directory for a symlink between check and write is outside this
+// MVP's threat model — restores are not expected to race a live agent.)
+func ensureNoSymlinkParent(rootResolved, relSlash string) error {
+	parts := strings.Split(relSlash, "/")
+	cur := rootResolved
+	for _, comp := range parts[:len(parts)-1] {
+		cur = filepath.Join(cur, comp)
+		info, err := os.Lstat(cur)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return nil // remaining components don't exist yet; MkdirAll creates real dirs
+			}
+			return err
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			return fmt.Errorf("refusing to restore %q: %q is a symlink (would/might escape the workspace)", relSlash, comp)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("refusing to restore %q: %q is not a directory", relSlash, comp)
+		}
+	}
+	return nil
+}
+
+func applyMtime(full string, e Entry) {
+	if e.ModTime > 0 {
+		t := time.Unix(0, e.ModTime)
+		_ = os.Chtimes(full, t, t) // best effort fidelity
+	}
+}
+
 // Restore makes the tree at root match manifest m: extra files are deleted,
-// missing/changed files are rewritten from the store. Excluded files
-// (node_modules, .rewindignore matches, .rewind itself) are left untouched.
+// missing/changed files are rewritten from the store, and permission bits
+// and mtimes are re-applied. Excluded/sensitive files (node_modules,
+// .rewindignore/.gitignore matches, .env & friends, .rewind itself) are
+// left untouched. Restoring never follows symlinks: a symlinked parent
+// aborts the restore, and a symlinked target file is unlinked and replaced
+// with a regular file (its former target is never written).
 func Restore(root string, st *store.Store, m Manifest) error {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
 	}
-	// Validate everything before touching the tree.
+	rootResolved := root
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		rootResolved = r
+	}
+	// Validate everything (lexically and against symlink parents) before
+	// touching the tree.
 	for p := range m.Files {
 		if err := ValidatePath(p); err != nil {
+			return err
+		}
+		if err := ensureNoSymlinkParent(rootResolved, p); err != nil {
 			return err
 		}
 	}
@@ -250,17 +341,29 @@ func Restore(root string, st *store.Store, m Manifest) error {
 	sort.Strings(keys)
 	for _, p := range keys {
 		want := m.Files[p]
+		full := filepath.Join(root, filepath.FromSlash(p))
+		// Final containment double-check.
+		if !strings.HasPrefix(full, root+string(filepath.Separator)) && full != root {
+			return fmt.Errorf("path %q escapes workspace", p)
+		}
+		// Never write through a symlink file: unlink it and write a regular
+		// file instead (the link's former target stays untouched).
+		if li, err := os.Lstat(full); err == nil && li.Mode()&os.ModeSymlink != 0 {
+			if err := os.Remove(full); err != nil {
+				return fmt.Errorf("removing symlink %s: %w", p, err)
+			}
+		}
 		if cur, ok := current.Files[p]; ok && cur.Hash == want.Hash {
+			// Content already right; still restore mode/mtime fidelity.
+			if want.Mode != 0 && cur.Mode != want.Mode {
+				_ = os.Chmod(full, os.FileMode(want.Mode))
+			}
+			applyMtime(full, want)
 			continue
 		}
 		data, err := st.Get(want.Hash)
 		if err != nil {
 			return fmt.Errorf("restoring %s: %w", p, err)
-		}
-		full := filepath.Join(root, filepath.FromSlash(p))
-		// Final containment double-check.
-		if !strings.HasPrefix(full, root+string(filepath.Separator)) && full != root {
-			return fmt.Errorf("path %q escapes workspace", p)
 		}
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			return err
@@ -272,6 +375,12 @@ func Restore(root string, st *store.Store, m Manifest) error {
 		if err := os.WriteFile(full, data, mode); err != nil {
 			return fmt.Errorf("writing %s: %w", p, err)
 		}
+		if want.Mode != 0 {
+			// WriteFile's perm only applies on creation; an existing file
+			// keeps its old permissions, so set the recorded mode explicitly.
+			_ = os.Chmod(full, mode)
+		}
+		applyMtime(full, want)
 	}
 	// Remove directories left empty by deletions (best effort).
 	sort.Sort(sort.Reverse(sort.StringSlice(empties)))

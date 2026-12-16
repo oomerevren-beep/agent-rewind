@@ -78,7 +78,16 @@ func (s *Store) Put(data []byte) (string, error) {
 }
 
 // PutFile streams a file into the store and returns its hash.
+// It hashes first and only copies the bytes when the blob is new, which
+// keeps polling snapshots cheap for unchanged files.
 func (s *Store) PutFile(path string) (string, error) {
+	hash, err := HashFile(path)
+	if err != nil {
+		return "", err
+	}
+	if s.Has(hash) {
+		return hash, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
@@ -88,22 +97,19 @@ func (s *Store) PutFile(path string) (string, error) {
 	if err := os.MkdirAll(s.Dir, 0o755); err != nil {
 		return "", err
 	}
-	// Two-pass approach: hash while copying to a scratch temp, then place it.
 	tmp, err := os.CreateTemp(s.Dir, ".put-*")
 	if err != nil {
 		return "", err
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	h := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tmp, h), f); err != nil {
+	if _, err := io.Copy(tmp, f); err != nil {
 		tmp.Close()
 		return "", err
 	}
 	if err := tmp.Close(); err != nil {
 		return "", err
 	}
-	hash := hex.EncodeToString(h.Sum(nil))
 	dest := s.blobPath(hash)
 	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
 		return "", err

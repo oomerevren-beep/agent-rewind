@@ -3,7 +3,9 @@ package snapshot
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
+	"time"
 
 	"github.com/oomerevren-beep/agent-rewind/internal/store"
 )
@@ -96,6 +98,180 @@ func TestRestoreRevertsTree(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, "bad", "new.txt")); !os.IsNotExist(err) {
 		t.Fatalf("added file bad/new.txt should be removed, stat err = %v", err)
+	}
+}
+
+func has(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+func makeSymlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Skipf("symlink creation not permitted here: %v", err)
+	}
+}
+
+func TestCaptureDetectsSameSizeSameMtimeChange(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	fixed := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	write(t, root, "a.txt", "AAAA")
+	os.Chtimes(filepath.Join(root, "a.txt"), fixed, fixed)
+	m1, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Same size, same mtime, different content: the size+mtime cache must
+	// NOT hide this change.
+	write(t, root, "a.txt", "BBBB")
+	os.Chtimes(filepath.Join(root, "a.txt"), fixed, fixed)
+	m2, err := Capture(root, st, &m1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m1.Files["a.txt"].Hash == m2.Files["a.txt"].Hash {
+		t.Fatal("same-size/same-mtime content change was missed (stale hash cache)")
+	}
+	if !has(Diff(m1, m2).Modified, "a.txt") {
+		t.Fatalf("Diff should report a.txt modified, got %+v", Diff(m1, m2))
+	}
+}
+
+func TestDiffDetectsModeOnlyChange(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows does not expose unix permission bits")
+	}
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "run.sh", "#!/bin/sh\n")
+	os.Chmod(filepath.Join(root, "run.sh"), 0o644)
+	m1, _ := Capture(root, st, nil)
+	os.Chmod(filepath.Join(root, "run.sh"), 0o755)
+	m2, _ := Capture(root, st, &m1)
+	if !has(Diff(m1, m2).Modified, "run.sh") {
+		t.Fatalf("mode-only change must appear in Diff, got %+v", Diff(m1, m2))
+	}
+}
+
+func TestRestoreAppliesMode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("windows does not expose unix permission bits")
+	}
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "run.sh", "#!/bin/sh\necho hi\n")
+	os.Chmod(filepath.Join(root, "run.sh"), 0o755)
+	m1, _ := Capture(root, st, nil)
+	write(t, root, "run.sh", "broken\n")
+	os.Chmod(filepath.Join(root, "run.sh"), 0o600)
+	if err := Restore(root, st, m1); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(filepath.Join(root, "run.sh"))
+	if info.Mode().Perm() != 0o755 {
+		t.Fatalf("mode after restore = %o, want 755", info.Mode().Perm())
+	}
+}
+
+func TestRestoreAppliesMtime(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	fixed := time.Date(2020, 1, 2, 3, 4, 5, 0, time.UTC)
+	write(t, root, "a.txt", "one")
+	os.Chtimes(filepath.Join(root, "a.txt"), fixed, fixed)
+	m1, _ := Capture(root, st, nil)
+	write(t, root, "a.txt", "two-changed")
+	if err := Restore(root, st, m1); err != nil {
+		t.Fatal(err)
+	}
+	info, _ := os.Stat(filepath.Join(root, "a.txt"))
+	if info.ModTime().Unix() != fixed.Unix() {
+		t.Fatalf("mtime after restore = %v, want %v", info.ModTime(), fixed)
+	}
+}
+
+func TestRestoreRejectsSymlinkedParent(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	makeSymlink(t, outside, filepath.Join(root, "linkdir"))
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	h, _ := st.Put([]byte("evil"))
+	m := Manifest{Files: map[string]Entry{"linkdir/evil.txt": {Hash: h, Size: 4, Mode: 0o644}}}
+	if err := Restore(root, st, m); err == nil {
+		t.Fatal("restore through a symlinked parent directory must be rejected")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "evil.txt")); !os.IsNotExist(err) {
+		t.Fatalf("file escaped the workspace: outside/evil.txt exists (err=%v)", err)
+	}
+}
+
+func TestRestoreReplacesSymlinkFileWithoutFollowing(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	write(t, outside, "target.txt", "OUTSIDE")
+	makeSymlink(t, filepath.Join(outside, "target.txt"), filepath.Join(root, "link.txt"))
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	h, _ := st.Put([]byte("restored"))
+	m := Manifest{Files: map[string]Entry{"link.txt": {Hash: h, Size: 8, Mode: 0o644}}}
+	if err := Restore(root, st, m); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(filepath.Join(root, "link.txt"))
+	if string(b) != "restored" {
+		t.Fatalf("link.txt = %q, want restored (regular file)", b)
+	}
+	ob, _ := os.ReadFile(filepath.Join(outside, "target.txt"))
+	if string(ob) != "OUTSIDE" {
+		t.Fatalf("outside target was overwritten: %q", ob)
+	}
+	if li, _ := os.Lstat(filepath.Join(root, "link.txt")); li.Mode()&os.ModeSymlink != 0 {
+		t.Fatal("link.txt should now be a regular file, not a symlink")
+	}
+}
+
+func TestCaptureExcludesSensitiveFiles(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	for _, f := range []string{".env", ".env.local", "id_rsa", "cert.key", "server.pem", "code.go", ".env.example"} {
+		write(t, root, f, "x")
+	}
+	m, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{".env", ".env.local", "id_rsa", "cert.key", "server.pem"} {
+		if _, ok := m.Files[bad]; ok {
+			t.Fatalf("%s must be excluded by default (sensitive)", bad)
+		}
+	}
+	for _, good := range []string{"code.go", ".env.example"} {
+		if _, ok := m.Files[good]; !ok {
+			t.Fatalf("%s should be tracked", good)
+		}
+	}
+}
+
+func TestCaptureHonorsGitignore(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "secret.txt", "x")
+	write(t, root, "public.txt", "y")
+	os.WriteFile(filepath.Join(root, ".gitignore"), []byte("secret.txt\n"), 0o644)
+	m, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Files["secret.txt"]; ok {
+		t.Fatal(".gitignore'd file must be excluded from capture")
+	}
+	if _, ok := m.Files["public.txt"]; !ok {
+		t.Fatal("public.txt should be tracked")
 	}
 }
 
