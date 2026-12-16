@@ -91,6 +91,32 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 		sort.Strings(names)
 		fmt.Fprintf(stdout, "warning: this bundle will contain files that look sensitive (%s) plus the captured terminal output, which may include secrets. Review before sharing.\n", strings.Join(names, ", "))
 	}
+	// Content-based warnings. Matched secret material is never printed —
+	// warnings name only paths / locations.
+	{
+		hashPaths := map[string][]string{}
+		for _, s := range run.Steps {
+			for p, en := range s.Manifest.Files {
+				hashPaths[en.Hash] = append(hashPaths[en.Hash], p)
+			}
+		}
+		var hits []string
+		for h, ps := range hashPaths {
+			if data, err := e.st.Get(h); err == nil && looksLikeCredential(data) {
+				hits = append(hits, ps...)
+			}
+		}
+		if len(hits) > 0 {
+			sort.Strings(hits)
+			fmt.Fprintf(stdout, "warning: %d file(s) in this bundle look like credential material by content (%s). Review before sharing.\n", len(hits), strings.Join(hits, ", "))
+		}
+		if b, err := os.ReadFile(session.LogPath(e.rwDir, run.ID)); err == nil && looksLikeCredential(b) {
+			fmt.Fprintln(stdout, "warning: the captured terminal output in this bundle looks like it may contain credential material. Review before sharing.")
+		}
+		if looksLikeCredential([]byte(strings.Join(run.Command, " "))) {
+			fmt.Fprintln(stdout, "warning: this run's command line looks like it may contain credential material. Review before sharing.")
+		}
+	}
 
 	out := f.out
 	if out == "" {
@@ -194,10 +220,13 @@ func manifestsEqual(a, b snapshot.Manifest) bool {
 	return true
 }
 
-func validateManifest(m snapshot.Manifest, where string) error {
+func validateManifest(m snapshot.Manifest, where string, patterns []string) error {
 	for p, en := range m.Files {
 		if err := snapshot.ValidatePath(p); err != nil {
 			return fmt.Errorf("%s: %w", where, err)
+		}
+		if snapshot.IsIgnoredPath(p, patterns) {
+			return fmt.Errorf("%s: path %q is ignored by the local .gitignore/.rewindignore", where, p)
 		}
 		if !store.ValidHash(en.Hash) {
 			return fmt.Errorf("%s: invalid blob hash for %q", where, p)
@@ -320,7 +349,8 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 	if !validRunID(meta.Run.ID) {
 		return fmt.Errorf("invalid run id %q in bundle", meta.Run.ID)
 	}
-	if err := validateManifest(meta.Step.Manifest, "exported step"); err != nil {
+	patterns := snapshot.LoadIgnorePatterns(e.root)
+	if err := validateManifest(meta.Step.Manifest, "exported step", patterns); err != nil {
 		return err
 	}
 	stagedRun := filepath.Join(staging, "runs", meta.Run.ID)
@@ -361,7 +391,7 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 		if s.RunID != meta.Run.ID {
 			return fmt.Errorf("step %d belongs to run %q, not %q", s.Index, s.RunID, meta.Run.ID)
 		}
-		if err := validateManifest(s.Manifest, "step "+filepath.Base(sf)); err != nil {
+		if err := validateManifest(s.Manifest, "step "+filepath.Base(sf), patterns); err != nil {
 			return err
 		}
 		stagedSteps = append(stagedSteps, s)

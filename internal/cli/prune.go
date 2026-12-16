@@ -26,16 +26,32 @@ func (e env) referencedHashes() (map[string]bool, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading sessions: %w", err)
 	}
-	// LoadRuns silently skips run dirs whose run.json is unreadable; detect
-	// that by counting run.json files on disk vs. runs actually loaded.
+	// Full on-disk inventory, fail-closed. LoadRuns silently skips run
+	// dirs whose run.json is missing/unreadable — such a dir may still hold
+	// step records referencing blobs, so any of these abort the scan:
+	//   - a run dir with no (readable) run.json
+	//   - directory name != run.json's ID (retention deletes by metadata ID,
+	//     so a mismatch could target the wrong directory)
+	//   - unparsable run.json
 	runsDir := filepath.Join(e.rwDir, "runs")
 	if entries, rerr := os.ReadDir(runsDir); rerr == nil {
 		onDisk := 0
 		for _, en := range entries {
-			if en.IsDir() {
-				if _, serr := os.Stat(filepath.Join(runsDir, en.Name(), "run.json")); serr == nil {
-					onDisk++
-				}
+			if !en.IsDir() {
+				continue
+			}
+			onDisk++
+			rp := filepath.Join(runsDir, en.Name(), "run.json")
+			b, serr := os.ReadFile(rp)
+			if serr != nil {
+				return nil, fmt.Errorf("session dir %s has no readable run.json (%v); refusing to prune with an incomplete reference scan", en.Name(), serr)
+			}
+			var rec session.Run
+			if jerr := json.Unmarshal(b, &rec); jerr != nil {
+				return nil, fmt.Errorf("session dir %s: unreadable run.json: %w; refusing to prune", en.Name(), jerr)
+			}
+			if rec.ID != en.Name() {
+				return nil, fmt.Errorf("session dir %s holds run id %q (directory/metadata mismatch); refusing to prune", en.Name(), rec.ID)
 			}
 		}
 		if onDisk != len(runs) {

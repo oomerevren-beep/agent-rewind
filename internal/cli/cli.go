@@ -519,12 +519,14 @@ func (e env) cmdDoctor(stdout io.Writer) error {
 	runs, err := e.loadRuns()
 	check(err == nil, "session files readable")
 	hashes := map[string]bool{}
+	hashPaths := map[string][]string{}
 	steps := 0
 	for _, r := range runs {
 		steps += len(r.Steps)
 		for _, s := range r.Steps {
-			for _, en := range s.Manifest.Files {
+			for p, en := range s.Manifest.Files {
 				hashes[en.Hash] = true
+				hashPaths[en.Hash] = append(hashPaths[en.Hash], p)
 			}
 		}
 	}
@@ -564,6 +566,30 @@ func (e env) cmdDoctor(stdout io.Writer) error {
 			suffix = " …"
 		}
 		fmt.Fprintf(stdout, "[warn] %d sensitive-looking tracked file(s) in session history: %s%s\n (excluded from new captures; treat bundles containing them as secret)\n", len(names), strings.Join(shown, ", "), suffix)
+	}
+	// Content heuristic: tracked blobs whose bytes look like credential
+	// material (matched content itself is never printed).
+	credHits := map[string]bool{}
+	for h, ps := range hashPaths {
+		if data, err := e.st.Get(h); err == nil && looksLikeCredential(data) {
+			for _, p := range ps {
+				credHits[p] = true
+			}
+		}
+	}
+	if len(credHits) > 0 {
+		names := make([]string, 0, len(credHits))
+		for p := range credHits {
+			names = append(names, p)
+		}
+		sort.Strings(names)
+		shown := names
+		suffix := ""
+		if len(shown) > 5 {
+			shown = shown[:5]
+			suffix = " …"
+		}
+		fmt.Fprintf(stdout, "[warn] %d tracked file(s) whose content looks like credential material: %s%s\n (heuristic match; review and rotate if real)\n", len(names), strings.Join(shown, ", "), suffix)
 	}
 	inv := e.blobInventory()
 	unref := 0

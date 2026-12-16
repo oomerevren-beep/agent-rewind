@@ -254,6 +254,83 @@ func TestImportRejectsManifestTraversal(t *testing.T) {
 	}
 }
 
+func TestImportRejectsBackslashAndIgnoredManifestPaths(t *testing.T) {
+	// backslash path (Windows separator smuggled into a slash-format manifest)
+	root := t.TempDir()
+	withRoot(t, root)
+	bsHash := sha256Hex("hook-content")
+	files := map[string]snapshot.Entry{`.git\hooks\pre-commit`: {Hash: bsHash, Size: 12, Mode: 0o644}}
+	run := session.Run{ID: "runbs1", Command: []string{"agent"}, StartedAt: time.Now()}
+	step := session.Step{RunID: "runbs1", Index: 1, CreatedAt: time.Now(),
+		Manifest: snapshot.Manifest{Version: 1, Files: files}}
+	bundle := makeBundle(t, []zipEntry{
+		{"rewind-session.json", envelopeFor(t, run, step)},
+		{"runs/runbs1/run.json", runJSON(t, "runbs1")},
+		{"runs/runbs1/steps/0001.json", stepJSON(t, "runbs1", 1, files)},
+		{"blobs/" + bsHash[:2] + "/" + bsHash, []byte("hook-content")},
+	})
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf); code == 0 {
+		t.Fatalf("backslash manifest path must be rejected:\n%s", out.String())
+	}
+
+	// path the user explicitly ignores locally
+	root2 := t.TempDir()
+	withRoot(t, root2)
+	os.WriteFile(filepath.Join(root2, ".gitignore"), []byte("locally-ignored.txt\n"), 0o644)
+	igHash := sha256Hex("ignored-content")
+	files2 := map[string]snapshot.Entry{"locally-ignored.txt": {Hash: igHash, Size: 15, Mode: 0o644}}
+	run2 := session.Run{ID: "runign1", Command: []string{"agent"}, StartedAt: time.Now()}
+	step2 := session.Step{RunID: "runign1", Index: 1, CreatedAt: time.Now(),
+		Manifest: snapshot.Manifest{Version: 1, Files: files2}}
+	bundle2 := makeBundle(t, []zipEntry{
+		{"rewind-session.json", envelopeFor(t, run2, step2)},
+		{"runs/runign1/run.json", runJSON(t, "runign1")},
+		{"runs/runign1/steps/0001.json", stepJSON(t, "runign1", 1, files2)},
+		{"blobs/" + igHash[:2] + "/" + igHash, []byte("ignored-content")},
+	})
+	out.Reset()
+	if code := Run([]string{"import", bundle2}, strings.NewReader(""), &out, &errBuf); code == 0 {
+		t.Fatalf("manifest path matched by local .gitignore must be rejected:\n%s", out.String())
+	}
+}
+
+func TestExportWarnsOnCredentialLikeContentAndCommand(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"init"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("init: %s", errBuf.String())
+	}
+	rw := filepath.Join(root, ".rewind")
+	st := store.New(filepath.Join(rw, "store"))
+	fakeKey := "AKIAIOSFODNN7EXAMPLE"
+	fakeToken := "ghp_1234567890abcdefghijABCD"
+	h, _ := st.Put([]byte("aws_key = " + fakeKey + "\n"))
+	r := session.Run{ID: "runcred2", Command: []string{"agent", "--token", fakeToken}, StartedAt: time.Now(),
+		Steps: []session.Step{{RunID: "runcred2", Index: 1, CreatedAt: time.Now(), Manifest: snapshot.Manifest{
+			Version: 1, Files: map[string]snapshot.Entry{"notes.txt": {Hash: h}},
+		}}}}
+	if err := session.SaveRun(rw, r); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	code := Run([]string{"export", "r1s1", "--out", filepath.Join(root, "x.tar.gz")}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("export: %s\n%s", out.String(), errBuf.String())
+	}
+	s := out.String()
+	if !strings.Contains(s, "notes.txt") || !strings.Contains(strings.ToLower(s), "credential") {
+		t.Fatalf("export must warn about credential-like content in notes.txt:\n%s", s)
+	}
+	if !strings.Contains(strings.ToLower(s), "command") {
+		t.Fatalf("export must warn about credential-like command line:\n%s", s)
+	}
+	if strings.Contains(s, fakeKey) || strings.Contains(s, fakeToken) {
+		t.Fatal("export warnings must never print the matched secrets")
+	}
+}
+
 func TestExportWarnsAboutSensitivePaths(t *testing.T) {
 	root := t.TempDir()
 	withRoot(t, root)

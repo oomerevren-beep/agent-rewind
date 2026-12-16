@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -174,6 +175,87 @@ func TestPruneOlderThanRetention(t *testing.T) {
 	}
 	if !st.Has(hNew) {
 		t.Fatal("kept run's blob must survive")
+	}
+}
+
+func TestPruneAbortsOnRunDirWithoutRunJSON(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	keep, orphan, rw := seedStore(t, root)
+	// ghost session: steps on disk, no run.json. Its references are
+	// invisible to a run.json-based scan — prune must fail closed.
+	st := store.New(filepath.Join(rw, "store"))
+	ghost := session.Step{RunID: "ghost1", Index: 1, CreatedAt: time.Now(), Manifest: snapshot.Manifest{
+		Version: 1, Files: map[string]snapshot.Entry{"only-in-ghost.txt": {Hash: orphan}},
+	}}
+	ghostDir := filepath.Join(rw, "runs", "ghost1", "steps")
+	os.MkdirAll(ghostDir, 0o755)
+	gb, _ := json.Marshal(ghost)
+	os.WriteFile(filepath.Join(ghostDir, "0001.json"), gb, 0o644)
+	_ = keep
+	var out, errBuf bytes.Buffer
+	code := Run([]string{"prune"}, strings.NewReader(""), &out, &errBuf)
+	if code == 0 {
+		t.Fatalf("prune must abort when a run dir lacks run.json (incomplete reference set):\n%s", out.String())
+	}
+	if !st.Has(orphan) {
+		t.Fatal("ghost-referenced blob must not be deleted")
+	}
+}
+
+func TestPruneAbortsOnRunIDDirMismatch(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	keep, orphan, rw := seedStore(t, root)
+	// dir name says dirx1, run.json says different id: retention deletion
+	// by metadata ID could target the wrong directory. Fail closed.
+	mismatch := session.Run{ID: "otherid9", Command: []string{"a"}, StartedAt: time.Now(),
+		Steps: []session.Step{{RunID: "otherid9", Index: 1, CreatedAt: time.Now(), Manifest: snapshot.Manifest{
+			Version: 1, Files: map[string]snapshot.Entry{},
+		}}}}
+	dir := filepath.Join(rw, "runs", "dirx1")
+	os.MkdirAll(filepath.Join(dir, "steps"), 0o755)
+	rb, _ := json.Marshal(session.Run{ID: mismatch.ID, Command: mismatch.Command, StartedAt: mismatch.StartedAt})
+	os.WriteFile(filepath.Join(dir, "run.json"), rb, 0o644)
+	st := store.New(filepath.Join(rw, "store"))
+	var out, errBuf bytes.Buffer
+	code := Run([]string{"prune"}, strings.NewReader(""), &out, &errBuf)
+	if code == 0 {
+		t.Fatalf("prune must abort on run dir/name mismatch:\n%s", out.String())
+	}
+	if !st.Has(keep) || !st.Has(orphan) {
+		t.Fatal("aborted prune must not delete blobs")
+	}
+}
+
+func TestDoctorWarnsOnCredentialLikeContent(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"init"}, strings.NewReader(""), &out, &errBuf); code != 0 {
+		t.Fatalf("init: %s", errBuf.String())
+	}
+	rw := filepath.Join(root, ".rewind")
+	st := store.New(filepath.Join(rw, "store"))
+	fakeKey := "AKIAIOSFODNN7EXAMPLE"
+	h, _ := st.Put([]byte("aws_key = " + fakeKey + "\n"))
+	r := session.Run{ID: "runcred1", Command: []string{"agent"}, StartedAt: time.Now(),
+		Steps: []session.Step{{RunID: "runcred1", Index: 1, CreatedAt: time.Now(), Manifest: snapshot.Manifest{
+			Version: 1, Files: map[string]snapshot.Entry{"notes.txt": {Hash: h}},
+		}}}}
+	if err := session.SaveRun(rw, r); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	code := Run([]string{"doctor"}, strings.NewReader(""), &out, &errBuf)
+	if code != 0 {
+		t.Fatalf("doctor should pass with warning only:\n%s\n%s", out.String(), errBuf.String())
+	}
+	if !strings.Contains(out.String(), "notes.txt") || !strings.Contains(strings.ToLower(out.String()), "credential") {
+		t.Fatalf("doctor must warn about credential-like content in notes.txt:\n%s", out.String())
+	}
+	if strings.Contains(out.String(), fakeKey) {
+		t.Fatal("doctor must never print the matched secret itself")
 	}
 }
 
