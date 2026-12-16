@@ -41,11 +41,14 @@ func (d DiffResult) Empty() bool {
 	return len(d.Added) == 0 && len(d.Modified) == 0 && len(d.Deleted) == 0
 }
 
-// DefaultExcludeDirs are directory names skipped at any depth.
+// DefaultExcludeDirs are directory names skipped at any depth. The
+// credential-home directories (.aws, .ssh, .gnupg, .kube, .docker) are
+// excluded wholesale: their standard files hold tokens and keys.
 var DefaultExcludeDirs = map[string]bool{
 	".git": true, ".rewind": true, "node_modules": true,
 	".venv": true, "venv": true, "target": true, "dist": true,
 	"build": true, "__pycache__": true, ".idea": true, ".tox": true,
+	".aws": true, ".ssh": true, ".gnupg": true, ".kube": true, ".docker": true,
 }
 
 func readIgnoreFile(path string) []string {
@@ -83,7 +86,8 @@ func IsSensitivePath(relSlash string) bool {
 	switch base {
 	case ".env", ".envrc", ".npmrc", ".netrc", ".pypirc",
 		"id_rsa", "id_ed25519", "id_ecdsa", "id_dsa",
-		"credentials.json", "secrets.json":
+		"credentials.json", "secrets.json",
+		"credentials", "kubeconfig", ".kubeconfig":
 		return true
 	}
 	if strings.HasPrefix(base, ".env.") {
@@ -94,7 +98,7 @@ func IsSensitivePath(relSlash string) bool {
 		}
 		return true
 	}
-	for _, suf := range []string{".pem", ".key", ".p12", ".pfx"} {
+	for _, suf := range []string{".pem", ".key", ".p12", ".pfx", ".kdbx", ".keystore"} {
 		if strings.HasSuffix(base, suf) {
 			return true
 		}
@@ -125,6 +129,14 @@ func matchPattern(pattern, relSlash string) bool {
 		return true
 	}
 	return false
+}
+
+// IsIgnoredPath reports whether relSlash matches any user ignore pattern
+// (.gitignore/.rewindignore). Restore and bundle import use it so a path
+// the user explicitly ignored is never written from an old or crafted
+// manifest either.
+func IsIgnoredPath(relSlash string, patterns []string) bool {
+	return isIgnored(relSlash, patterns)
 }
 
 func isIgnored(relSlash string, patterns []string) bool {
@@ -262,6 +274,14 @@ func ValidatePath(relSlash string) error {
 	if relSlash == "" || relSlash == "." {
 		return fmt.Errorf("empty path")
 	}
+	// Manifest paths are canonical '/'-separated on every platform. A
+	// backslash is a separator on Windows (`linkdir\evil.txt`,
+	// `.git\hooks\pre-commit`) but an ordinary byte on POSIX — any check
+	// that splits only on '/' would be bypassed by it on Windows, so
+	// backslashes are rejected outright everywhere.
+	if strings.Contains(relSlash, `\`) {
+		return fmt.Errorf("path %q contains a backslash; manifest paths must use '/' separators", relSlash)
+	}
 	if path.IsAbs(relSlash) || strings.HasPrefix(relSlash, "/") || strings.HasPrefix(relSlash, "\\") {
 		return fmt.Errorf("absolute path %q not allowed", relSlash)
 	}
@@ -335,11 +355,15 @@ func Restore(root string, st *store.Store, m Manifest) error {
 	if r, err := filepath.EvalSymlinks(root); err == nil {
 		rootResolved = r
 	}
-	// Validate everything (lexically and against symlink parents) before
-	// touching the tree.
+	// Validate everything (lexically, against user ignore rules, and
+	// against symlink parents) before touching the tree.
+	patterns := LoadIgnorePatterns(root)
 	for p := range m.Files {
 		if err := ValidatePath(p); err != nil {
 			return err
+		}
+		if IsIgnoredPath(p, patterns) {
+			return fmt.Errorf("path %q is matched by .gitignore/.rewindignore; refusing to restore an explicitly ignored file", p)
 		}
 		if err := ensureNoSymlinkParent(rootResolved, p); err != nil {
 			return err

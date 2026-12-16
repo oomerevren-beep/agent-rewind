@@ -322,6 +322,85 @@ func TestRestoreAllowsGitignorePath(t *testing.T) {
 	}
 }
 
+func TestRestoreRejectsBackslashPaths(t *testing.T) {
+	cases := []string{
+		`.git\hooks\pre-commit`,
+		`.git\config`,
+		`linkdir\evil.txt`,
+		`sub\..\escape.txt`,
+		`a\b.txt`,
+	}
+	for _, p := range cases {
+		root := t.TempDir()
+		st := store.New(filepath.Join(root, ".rewind", "store"))
+		h, _ := st.Put([]byte("x"))
+		m := Manifest{Files: map[string]Entry{p: {Hash: h, Size: 1, Mode: 0o644}}}
+		if err := Restore(root, st, m); err == nil {
+			t.Fatalf("%q: backslash manifest paths must be rejected on every platform", p)
+		}
+	}
+}
+
+func TestRestoreRejectsBackslashSymlinkEscape(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	makeSymlink(t, outside, filepath.Join(root, "linkdir"))
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	h, _ := st.Put([]byte("evil"))
+	m := Manifest{Files: map[string]Entry{`linkdir\evil.txt`: {Hash: h, Size: 4, Mode: 0o644}}}
+	if err := Restore(root, st, m); err == nil {
+		t.Fatal("backslash path through symlinked parent must be rejected")
+	}
+	if _, err := os.Stat(filepath.Join(outside, "evil.txt")); !os.IsNotExist(err) {
+		t.Fatalf("write escaped via backslash path: outside/evil.txt exists (err=%v)", err)
+	}
+}
+
+func TestRestoreRejectsIgnoredPaths(t *testing.T) {
+	for _, ignoreFile := range []string{".gitignore", ".rewindignore"} {
+		root := t.TempDir()
+		st := store.New(filepath.Join(root, ".rewind", "store"))
+		os.WriteFile(filepath.Join(root, ignoreFile), []byte("local-settings.yaml\n"), 0o644)
+		write(t, root, "local-settings.yaml", "current")
+		h, _ := st.Put([]byte("stale"))
+		m := Manifest{Files: map[string]Entry{"local-settings.yaml": {Hash: h, Size: 5, Mode: 0o644}}}
+		if err := Restore(root, st, m); err == nil {
+			t.Fatalf("%s: restore must reject explicitly ignored path", ignoreFile)
+		}
+		b, _ := os.ReadFile(filepath.Join(root, "local-settings.yaml"))
+		if string(b) != "current" {
+			t.Fatalf("%s: ignored file was overwritten (now %q)", ignoreFile, b)
+		}
+	}
+}
+
+func TestCaptureExcludesCredentialLocations(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	for _, f := range []string{
+		".aws/credentials", ".ssh/config", ".kube/config",
+		".docker/config.json", "sub/credentials", "home/kubeconfig",
+		"vault.kdbx", "notes.txt",
+	} {
+		write(t, root, f, "x")
+	}
+	m, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{
+		".aws/credentials", ".ssh/config", ".kube/config",
+		".docker/config.json", "sub/credentials", "home/kubeconfig", "vault.kdbx",
+	} {
+		if _, ok := m.Files[bad]; ok {
+			t.Fatalf("%s must never be captured (credential location)", bad)
+		}
+	}
+	if _, ok := m.Files["notes.txt"]; !ok {
+		t.Fatal("notes.txt should be tracked")
+	}
+}
+
 func TestRestoreRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
 	st := store.New(filepath.Join(root, ".rewind", "store"))
