@@ -9,7 +9,7 @@ Teslim: C:\Users\ömer\agent-rewind (kaynak + testler + README + demo), doğrula
 - [x] F3 — `rewind list|show|timeline`, `rewind <adım>` (geri sar), `rewind fork <adım> -- <cmd>`
 - [x] F4 — `rewind ui` (Bubbletea TUI + prompt fallback) + `rewind export/import` (.rewind paketi, tar.gz) + doctor
 - [x] F5 — Testler yeşil + coverage, `go vet`, demo script, README/LICENSE/CONTRIBUTING, 5 platform release binary derleme
-- [x] F6 (yerel) — Checkpoint commit'ler tamam; GitHub push/repo oluşturma kullanıcı onayı bekliyor
+- [x] F6 — GitHub public repo yayınlandı: https://github.com/oomerevren-beep/agent-rewind (kullanıcı onayı ile), CI 3 OS yeşil (run 49847272882)
 - [ ] F7 — (Sonra) Kullanıcının tanımlayacağı Gmail ile sosyal medya tanıtımı (computer use) — kullanıcı sırası bekleniyor
 
 # Evidence
@@ -20,7 +20,6 @@ Teslim: C:\Users\ömer\agent-rewind (kaynak + testler + README + demo), doğrula
 - Bug bulunan+düzeltildi: parseBareRef `--yes` düşürüyordu (r2s1 dalı)
 
 # Blockers
-- GitHub yayını için kullanıcı onayı (dış eylem)
 - F7 için Gmail tanımı kullanıcıdan beklenecek
 
 # Recitation
