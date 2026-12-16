@@ -4,19 +4,24 @@ Teslim: C:\Users\ömer\agent-rewind (kaynak + testler + README + demo), doğrula
 
 # Fazlar
 - [x] F0 — Ortam + repo iskeleti (Go 1.26.4, git init, GitHub: oomerevren-beep)
-- [ ] F1 — Çekirdek: içerik-adresli store + snapshot manifest + diff (TDD: önce test RED)
-- [ ] F2 — `rewind run -- <cmd>`: sarmalayıcı, canlı çıktı kaydı, polling ile adım snapshot'ları, koşu kaydı (session/steps/log)
-- [ ] F3 — `rewind list|show|timeline`, `rewind <adım>` (geri sar), `rewind fork <adım> -- <cmd>`
-- [ ] F4 — `rewind ui` (etkileşimli zaman çizelgesi seçici) + `rewind export/import` (.rewind paketi, tar.gz)
-- [ ] F5 — Testler yeşil + coverage, `go vet`, demo script, README/LICENSE/CONTRIBUTING, release binary derleme
-- [ ] F6 — Checkpoint commit'ler, PR-ready özet (push/repo oluşturma: kullanıcı onayı ile)
+- [x] F1 — Çekirdek: içerik-adresli store + snapshot manifest + diff (TDD: önce test RED, commit f0282d8)
+- [x] F2 — `rewind run -- <cmd>`: sarmalayıcı, canlı çıktı kaydı, polling ile adım snapshot'ları, koşu kaydı (session/steps/log)
+- [x] F3 — `rewind list|show|timeline`, `rewind <adım>` (geri sar), `rewind fork <adım> -- <cmd>`
+- [x] F4 — `rewind ui` (Bubbletea TUI + prompt fallback) + `rewind export/import` (.rewind paketi, tar.gz) + doctor
+- [x] F5 — Testler yeşil + coverage, `go vet`, demo script, README/LICENSE/CONTRIBUTING, 5 platform release binary derleme
+- [x] F6 (yerel) — Checkpoint commit'ler tamam; GitHub push/repo oluşturma kullanıcı onayı bekliyor
 - [ ] F7 — (Sonra) Kullanıcının tanımlayacağı Gmail ile sosyal medya tanıtımı (computer use) — kullanıcı sırası bekleniyor
 
 # Evidence
-- F0: go1.26.4 windows/amd64, git 2.52, gh 2.95, gh auth oomerevren-beep OK
+- F1: RED compile fail -> GREEN; store 65.1% / snapshot 81.8% / session 68.6% coverage
+- E2E: tests/integration_test.go TestEndToEnd PASS 12s (record->rewind->backup undo->fork->export/import->doctor->exit-code 3)
+- Canlı smoke: timeline 5 adım doğru; `rewind 1 --yes` baseline restore; r2s1 backup undo; fork parent kaydı; export->fresh import->goto main.txt="modified by agent"
+- Demo: scripts/demo.ps1 exit 0; cross-compile win/linux/darwin (amd64+arm64) hepsi OK ~4MB; go vet+gofmt temiz
+- Bug bulunan+düzeltildi: parseBareRef `--yes` düşürüyordu (r2s1 dalı)
 
 # Blockers
-- none (F7 için Gmail tanımı kullanıcıdan beklenecek)
+- GitHub yayını için kullanıcı onayı (dış eylem)
+- F7 için Gmail tanımı kullanıcıdan beklenecek
 
 # Recitation
-Goal: agent-rewind MVP (tek binary, snapshot+rewind+fork). Sıradaki: F1 TDD RED testleri.
+Goal: agent-rewind MVP hazır (yerel). Sıradaki: kullanıcı onayı ile GitHub public repo + push; sonra F7 tanıtım.

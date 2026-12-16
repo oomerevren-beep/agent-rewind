@@ -37,13 +37,13 @@ type Run struct {
 
 // Step is one recorded point in a run's timeline.
 type Step struct {
-	RunID     string             `json:"run_id"`
-	Index     int                `json:"index"`
-	CreatedAt time.Time          `json:"created_at"`
-	Added     []string           `json:"added,omitempty"`
-	Modified  []string           `json:"modified,omitempty"`
-	Deleted   []string           `json:"deleted,omitempty"`
-	Manifest  snapshot.Manifest  `json:"manifest"`
+	RunID     string            `json:"run_id"`
+	Index     int               `json:"index"`
+	CreatedAt time.Time         `json:"created_at"`
+	Added     []string          `json:"added,omitempty"`
+	Modified  []string          `json:"modified,omitempty"`
+	Deleted   []string          `json:"deleted,omitempty"`
+	Manifest  snapshot.Manifest `json:"manifest"`
 }
 
 // ID returns the addressable step id, e.g. "r2s3".

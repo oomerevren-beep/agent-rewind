@@ -93,6 +93,13 @@ func TestResolveDisplayID(t *testing.T) {
 	}
 }
 
+func TestLoadRunsMissingDir(t *testing.T) {
+	runs, err := LoadRuns(filepath.Join(t.TempDir(), "does-not-exist"))
+	if err != nil || runs != nil {
+		t.Fatalf("missing runs dir: runs=%v err=%v, want nil,nil", runs, err)
+	}
+}
+
 func TestStepIDFormat(t *testing.T) {
 	s := Step{RunID: "r2", Index: 3}
 	if s.ID() != "r2s3" {

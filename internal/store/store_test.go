@@ -58,6 +58,31 @@ func TestGetMissingReturnsError(t *testing.T) {
 	}
 }
 
+func TestVerifyDetectsCorruption(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	h, _ := s.Put([]byte("good bytes"))
+	if err := s.Verify(h); err != nil {
+		t.Fatalf("fresh blob should verify: %v", err)
+	}
+	// Corrupt the blob on disk; its address must no longer match content.
+	if err := os.WriteFile(s.blobPath(h), []byte("tampered"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Verify(h); err == nil {
+		t.Fatal("corrupt blob must fail verification")
+	}
+}
+
+func TestGetRejectsInvalidHash(t *testing.T) {
+	s := New(t.TempDir())
+	for _, bad := range []string{"../escape", "XYZ", "", strings.Repeat("G", 64)} {
+		if _, err := s.Get(bad); err == nil {
+			t.Fatalf("hash %q must be rejected", bad)
+		}
+	}
+}
+
 func TestPutFile(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "a.txt")
