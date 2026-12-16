@@ -17,7 +17,7 @@ import (
 	"github.com/oomerevren-beep/agent-rewind/internal/store"
 )
 
-const version = "0.1.1"
+const version = "0.1.2"
 
 const helpText = `agent-rewind — time machine for coding agents
 

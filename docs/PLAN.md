@@ -82,3 +82,13 @@ Adım kimliği: koşu scope'unda artan numara (`3`) veya global kısaltılabilir
 - Import tamlığı: manifestlerin referans verdiği tüm blob'lar pakette veya store'da olmalı;
   zarf adımı staged adımla birebir eşleşmeli; `run.json` ID/komut tutarlı olmalı.
 - Performans: `BenchmarkCapture` 100 dosya×4KiB ≈ 51ms/poll (i5-12450HX) — doğruluk için bilinçli maliyet.
+
+## Sertleştirme tur 3 notları
+- Manifest yolları kanonik `/` kullanır; `\` içeren yol **her platformda** reddedilir
+  (Windows ayırıcı kaçamağı: `linkdir\evil.txt`, `.git\hooks\...`).
+- Restore + import, kullanıcının `.gitignore`/`.rewindignore` desenine uyan yolları da reddeder.
+- Hassas konumlar genişletildi: `.aws/.ssh/.kube/.docker/.gnupg` dizinleri, `credentials`,
+  `kubeconfig`, `.kdbx/.keystore`. Koruma isim tabanlıdır; içerik desen taraması (bilinen
+  token şekilleri) export/doctor uyarılarında yapılır — eşleşen sır asla basılmaz, DLP değildir.
+- Prune envanteri tamdır: `runs/` altındaki her klasörde parse edilebilir `run.json` şarttır ve
+  klasör adı kayıt ID'siyle eşleşmelidir; aksi halde fail-closed abort.

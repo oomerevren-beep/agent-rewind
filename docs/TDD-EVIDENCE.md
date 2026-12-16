@@ -15,8 +15,8 @@ Journeys derived from `docs/PLAN.md` (the user's feature brief), implemented tes
 
 ## Coverage (statement, `go test ./internal/... -cover`)
 
-- `internal/store` 66.3% · `internal/snapshot` 82.2% · `internal/session` 68.6%
-- `internal/cli` 43.3% by unit tests (bundle limits/validation/completeness,
+- `internal/store` 66.3% · `internal/snapshot` 82.8% · `internal/session` 68.6%
+- `internal/cli` 45.4% by unit tests (bundle limits/validation/completeness,
   export warning, prune fail-closed + retention, lock, doctor warnings,
   command splitting); the rest of CLI behavior is
   covered by the binary-level end-to-end test (`tests/`), which statement
@@ -62,3 +62,12 @@ Each finding got a failing test first (RED), then the fix (GREEN):
 Residual (documented): a concurrent process swapping a directory for a symlink between
 restore's check and write (TOCTOU) remains outside the MVP threat model; polling cannot
 capture states that begin and end within one interval.
+
+## Hardening round 3 (third external review)
+
+| # | Finding | Fix | Test |
+|---|---|---|---|
+| S1 | Windows backslash paths (`linkdir\evil.txt`, `.git\hooks\...`) bypass `/`-split checks | Any `\` in a manifest path is rejected on every platform (`ValidatePath`); canonical format is `/`-separated. Import shares the same gate | `TestRestoreRejectsBackslashPaths`, `TestRestoreRejectsBackslashSymlinkEscape`, `TestImportRejectsBackslashAndIgnoredManifestPaths` |
+| S2 | Prune inventory missed run dirs without `run.json`; ID/dir mismatch could misdirect retention deletes | Fail-closed full inventory: every `runs/` subdir must contain a parseable `run.json` whose ID equals the directory name, else prune aborts deleting nothing (step records in a `run.json`-less dir are exactly the invisible-reference case) | `TestPruneAbortsOnRunDirWithoutRunJSON`, `TestPruneAbortsOnRunIDDirMismatch`, earlier `TestPruneAbortsOnCorruptStep`/`…UnreadableRunJSON` |
+| S3 | User's own `.gitignore`/`.rewindignore` rules not enforced at restore/import | Restore and import reject manifest paths matched by the workspace's current ignore patterns (`IsIgnoredPath`), with an explanatory error | `TestRestoreRejectsIgnoredPaths`, `TestImportRejectsBackslashAndIgnoredManifestPaths` |
+| S4 | Name-list-only secret protection; export warning missed secrets in content/command/log | Broader defaults: `.aws/.ssh/.gnupg/.kube/.docker` dirs excluded wholesale; `credentials`, `kubeconfig`, `.kdbx`, `.keystore` names. Heuristic content scan (known token shapes: cloud keys, `ghp_`/`github_pat_`, `sk-`, PEM headers, …) at export (blob contents, terminal log, command line) and doctor — warnings name paths only, matched material is never printed. Documented as heuristic, not DLP | `TestCaptureExcludesCredentialLocations`, `TestExportWarnsOnCredentialLikeContentAndCommand`, `TestDoctorWarnsOnCredentialLikeContent` |
