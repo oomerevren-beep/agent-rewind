@@ -9,69 +9,84 @@ import (
 	"github.com/oomerevren-beep/agent-rewind/internal/store"
 )
 
-// BenchmarkCapture measures one full-tree capture (the per-poll cost):
-// 100 files x 4 KiB across 10 directories, contents stored in a
-// content-addressable store under .rewind/ (excluded from the walk).
-func BenchmarkCapture(b *testing.B) {
-	root := b.TempDir()
-	for d := 0; d < 10; d++ {
-		dir := filepath.Join(root, fmt.Sprintf("pkg%d", d))
-		os.MkdirAll(dir, 0o755)
-		for i := 0; i < 10; i++ {
-			os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d.txt", i)), make([]byte, 4096), 0o644)
-		}
+// BenchmarkCaptureProfiles exercises representative small-file, large-file,
+// mixed and 64 MiB workspaces. Stores are seeded before timing so the measured
+// steady-state cost includes hashing and temporary spooling but not permanent
+// blob writes. testing.B reports latency, allocations, and throughput; custom
+// metrics report store size and storage growth per capture.
+func BenchmarkCaptureProfiles(b *testing.B) {
+	profiles := []struct {
+		name      string
+		files     int
+		fileBytes int
+	}{
+		{name: "many-small-1000x4KiB", files: 1000, fileBytes: 4 << 10},
+		{name: "few-large-10x1MiB", files: 10, fileBytes: 1 << 20},
+		{name: "mixed-100x64KiB", files: 100, fileBytes: 64 << 10},
+		{name: "large-256x256KiB", files: 256, fileBytes: 256 << 10},
 	}
-	st := store.New(filepath.Join(root, ".rewind", "store"))
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		m, err := Capture(root, st, nil)
-		if err != nil {
-			b.Fatal(err)
-		}
-		if len(m.Files) != 100 {
-			b.Fatalf("tracked %d files, want 100", len(m.Files))
-		}
+	for _, profile := range profiles {
+		b.Run(profile.name, func(b *testing.B) {
+			root := b.TempDir()
+			for i := 0; i < profile.files; i++ {
+				dir := filepath.Join(root, fmt.Sprintf("pkg%d", i%16))
+				if err := os.MkdirAll(dir, 0o755); err != nil {
+					b.Fatal(err)
+				}
+				content := make([]byte, profile.fileBytes)
+				// Per-file prefix avoids deduplication hiding input bytes.
+				copy(content, fmt.Sprintf("file-%012d", i))
+				for j := 17; j < len(content); j++ {
+					content[j] = byte((j + i*31) % 251)
+				}
+				if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d.bin", i)), content, 0o644); err != nil {
+					b.Fatal(err)
+				}
+			}
+			st := store.New(filepath.Join(root, ".rewind", "store"))
+			if _, err := Capture(root, st, nil); err != nil {
+				b.Fatal(err)
+			}
+			before := storeBytes(b, st.Dir)
+			b.SetBytes(int64(profile.files * profile.fileBytes))
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				m, err := Capture(root, st, nil)
+				if err != nil {
+					b.Fatal(err)
+				}
+				if len(m.Files) != profile.files {
+					b.Fatalf("tracked %d files, want %d", len(m.Files), profile.files)
+				}
+			}
+			b.StopTimer()
+			after := storeBytes(b, st.Dir)
+			b.ReportMetric(float64(after), "store-bytes")
+			b.ReportMetric(float64(after-before)/float64(max(1, b.N)), "store-growth-B/op")
+		})
 	}
 }
 
-// BenchmarkCapture64MiB measures steady-state polling on a moderately large
-// workspace with distinct file contents (so the store contains all 256 blobs).
-// PutFile spools every file to a temporary file before the dedup check, so
-// steady state still pays read + temporary-write + hash per file; only
-// repeat permanent blob storage is avoided.
-func BenchmarkCapture64MiB(b *testing.B) {
-	root := b.TempDir()
-	const files = 256
-	const fileSize = 256 * 1024
-	for i := 0; i < files; i++ {
-		dir := filepath.Join(root, fmt.Sprintf("pkg%d", i%16))
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			b.Fatal(err)
-		}
-		content := make([]byte, fileSize)
-		for j := range content {
-			content[j] = byte((j + i*31) % 251)
-		}
-		copy(content[:8], fmt.Sprintf("%08x", i))
-		if err := os.WriteFile(filepath.Join(dir, fmt.Sprintf("f%d.bin", i)), content, 0o644); err != nil {
-			b.Fatal(err)
-		}
-	}
-	st := store.New(filepath.Join(root, ".rewind", "store"))
-	if _, err := Capture(root, st, nil); err != nil {
-		b.Fatal(err)
-	}
-	b.SetBytes(files * fileSize)
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		m, err := Capture(root, st, nil)
+func storeBytes(tb testing.TB, root string) int64 {
+	tb.Helper()
+	var total int64
+	err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
-			b.Fatal(err)
+			return err
 		}
-		if len(m.Files) != files {
-			b.Fatalf("tracked %d files, want %d", len(m.Files), files)
+		if d.IsDir() {
+			return nil
 		}
+		info, err := d.Info()
+		if err != nil {
+			return err
+		}
+		total += info.Size()
+		return nil
+	})
+	if err != nil {
+		tb.Fatal(err)
 	}
+	return total
 }

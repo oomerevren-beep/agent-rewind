@@ -52,35 +52,11 @@ go install github.com/oomerevren-beep/agent-rewind@latest
 # (release artifacts are named `agent-rewind-*`)
 ```
 
-## Quickstart (60 seconds)
+## Quickstart
 
-```sh
-cd your-project
-agent-rewind init                                  # creates .rewind/, adds it to .gitignore
+The step-by-step beginner workflow has moved to [QUICKSTART.md](QUICKSTART.md): initialize, record a run, inspect the timeline, preview a rewind, and safely restore or fork.
 
-agent-rewind run -- claude                         # wrap any agent command
-agent-rewind run --interval 500ms -- codex "…"     # finer step granularity
-agent-rewind run -- ./your-build-script.sh         # works for plain commands too
-
-agent-rewind timeline                              # see every step of every run
-agent-rewind diff r1s1 r1s4                       # compare recorded steps by file
-agent-rewind plan r1s2                            # preview the exact rewind file list
-agent-rewind show 3                                # what changed at step 3 (+ terminal log tail)
-agent-rewind 2 --yes                               # restore the workspace to step 2
-agent-rewind fork 2 -- aider --model ollama/gpt-oss   # …or continue from step 2 differently
-agent-rewind ui                                    # interactive timeline picker (TUI)
-
-agent-rewind export 2                              # -> rewind-r1s2.tar.gz, shareable
-agent-rewind export 4 --from 2 --no-log            # share steps 2–4 without terminal output
-agent-rewind export 4 --step-only --no-log         # share only step 4, without terminal output
-agent-rewind export 4 --step-only --no-log --redact-command --redact-name --exclude '*.local'
-agent-rewind import rewind-r1s2.tar.gz             # on another machine / in a PR review
-agent-rewind doctor                                # verify the store's integrity
-```
-
-**Safe by construction:** every rewind first auto-saves the current workspace as a backup run, shows the files it will remove, replace, or restore, and records a recovery journal before changing files. If the process is terminated while the operating system remains running, the next `agent-rewind` command attempts to return the workspace to its pre-restore state. Recovery from power loss, an OS crash, or storage that loses unsynced writes is not guaranteed. `agent-rewind r2s1 --yes` undoes a completed rewind; `agent-rewind 2 --dry-run` or `agent-rewind plan 2` shows the plan without changing the workspace.
-
-Steps are addressed three ways: `3` (step 3 of the latest run), `r2s3` (step 3 of run 2), or a full/prefix step id shown by `agent-rewind list`.
+For complete command/flag/exit-status documentation and the test matrix, see [COMMAND_REFERENCE.md](COMMAND_REFERENCE.md). This README focuses on architecture, safety model, and technical behavior.
 
 ## How it works
 
@@ -132,6 +108,10 @@ Run from your project root. Try the bundled demo (needs Go):
 ```
 
 > **Note:** The `go install` command produces a binary named `agent-rewind`. The demo scripts build locally as `rewind`/`rewind.exe` for brevity. Both work identically — use whichever name your binary has.
+
+## Release and compatibility
+
+Bundle format guarantees, supported release artifacts, checksums, and CI branch policy are documented in [RELEASE_AND_COMPATIBILITY.md](RELEASE_AND_COMPATIBILITY.md).
 
 ## Contributing
 
