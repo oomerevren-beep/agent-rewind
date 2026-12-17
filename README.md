@@ -133,19 +133,6 @@ Run from your project root. Try the bundled demo (needs Go):
 
 > **Note:** The `go install` command produces a binary named `agent-rewind`. The demo scripts build locally as `rewind`/`rewind.exe` for brevity. Both work identically — use whichever name your binary has.
 
-## Honest limitations (MVP)
-
-- Step resolution is the polling interval — we capture *filesystem states*, not the agent's internal reasoning tokens, and intermediate states that start and finish within one interval are missed. (Agent-native hooks/MCP capture is on the roadmap.)
-- The wrapped command's stdout is piped (not a PTY), so interactive TUIs run by the agent may look plainer. Scriptable agents (`claude -p`, `codex exec`, …) work great.
-- Symlinked files are skipped; very large files are hashed in full on first sight.
-- Run `agent-rewind` from the project root (one workspace per `.rewind/`).
-
-This release supports root-level `.gitignore` and `.rewindignore` rules and an agent-agnostic command wrapper. Nested `.gitignore` files, PTY fidelity, and native agent hooks remain on the roadmap. Release artifacts include SHA-256 sidecars. Releases built with the current [release workflow](.github/workflows/release.yml) also include Sigstore-signed SLSA provenance; earlier releases may not have an attestation. Binaries are not code-signed. Verify an available attestation with `gh attestation verify <binary> --repo oomerevren-beep/agent-rewind`.
-
-## Roadmap
-
-PTY streaming · agent-native step hooks (Claude Code/Codex plugins, MCP call capture) · git-shadow mode · VS Code extension · bundle hosting/viewer
-
 ## Contributing
 
 Issues and PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Tests: `go test ./...` (unit + a full end-to-end scenario against a fake agent in `testdata/fakeagent`).
