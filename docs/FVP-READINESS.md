@@ -29,7 +29,7 @@ Restore interruption recovery is tested at two levels (both in `internal/cli/res
 
 - `TestRecoverInterruptedRestoreUsesSavedIgnoreRules` constructs a journal representing a restore that had already replaced `.gitignore`, modified one file, and deleted another — then verifies that `recoverInterruptedRestore()` rolls back to the pre-restore manifest using the **ignore rules saved in that manifest**.
 - `TestInterruptedRestoreRecoversAfterKilledLockHolder` (with helper `TestInterruptedRestoreKillHelper`) exercises an actual killed process: the helper runs separately, holds the workspace lock, writes the `applying` journal (its temp-file contents are synced before rename), applies a **representative staged partial mutation** (replaced `.gitignore`, modified and deleted files, and a new partial-restore file), signals readiness, and blocks. The parent verifies the lock, journal, and partial mutation, kills the helper, then runs the next ordinary command (`list`), which must obtain the released lock, recover to the pre-restore manifest using the saved ignore rules, and remove the journal and partial file. This demonstrates process-termination recovery only, not power-loss durability.
-- The killed-lock-holder test has been run **locally on Windows** as part of the local Windows suite recorded under **Local Verification Checklist** below. Linux and macOS runs remain **pending GitHub CI**; no CI pass is claimed here.
+- The killed-lock-holder test passed locally on Windows and in GitHub CI on Windows, Linux, and macOS for implementation commit `690ea3e8a7072e07ad0f3f9565ab4c338a4e364e`. Subsequent branch pushes trigger the matrix again.
 - Limits, stated precisely: this is **not a power-loss test** and makes no power-loss guarantee. It kills one helper at a staged partial state; it does **not** yet kill the real restore implementation at each mutation boundary. The explicit additional boundaries that must be covered before an FVP release are listed under **Required Before Calling It an FVP Release**.
 
 ---
@@ -48,7 +48,7 @@ Restore interruption recovery is tested at two levels (both in `internal/cli/res
 | Credential scan is a heuristic, not a guarantee | **Accepted for FVP** as a heuristic; documented in README and export warnings |
 | No Authenticode/notarization code signing | **Accepted for FVP**: SHA-256 checksums + Sigstore SLSA provenance instead of code signing |
 | Large-workspace performance (64 MiB benchmark) | Measured in this environment only; **hardware-dependent**, not a universal claim |
-| `go test ./...` matrix on Windows/macOS/Linux in CI | **Not yet run** in CI on pushed commits; local Windows run recorded below, Linux/macOS pending GitHub CI |
+| `go test ./...` matrix on Windows/macOS/Linux in CI | Passed for implementation commit `690ea3e8a7072e07ad0f3f9565ab4c338a4e364e`; GitHub reruns the matrix on subsequent branch pushes |
 
 ---
 
@@ -86,7 +86,7 @@ go test ./internal/snapshot/ -run '^$' -bench Capture -benchmem
 
 Only objective gates remain in this section:
 
-1. **CI matrix passes on Windows, macOS, and Linux** — Run the existing unit and end-to-end suites via GitHub Actions on all three platforms, **including `TestInterruptedRestoreRecoversAfterKilledLockHolder`** (helper `TestInterruptedRestoreKillHelper`) on Linux and macOS. This worktree has been formatted (edited files only), vetted, built, cross-compiled, and the full test suite run locally (`go test ./... -count=1 -timeout 180s`); the suites have **not** been run in CI on pushed commits, and no CI pass is claimed here.
+1. **CI matrix passes on the current PR head on Windows, macOS, and Linux** — The implementation commit `690ea3e8a7072e07ad0f3f9565ab4c338a4e364e` passed the existing unit and end-to-end suites via GitHub Actions on all three platforms, **including `TestInterruptedRestoreRecoversAfterKilledLockHolder`**. This readiness-document follow-up must also remain green on the latest PR head before release.
    - Regression coverage verified by that CI run should include at least:
    - Restore interruption/recovery, simulated and killed-lock-holder (`TestRecoverInterruptedRestoreUsesSavedIgnoreRules`, `TestInterruptedRestoreRecoversAfterKilledLockHolder` / helper `TestInterruptedRestoreKillHelper`)
    - Path type transitions (`TestRestoreSupportsFileDirectoryTransitions`)
@@ -120,7 +120,7 @@ Only objective gates remain in this section:
 
 - [x] `gofmt` on edited files only — no repo-wide gofmt; prior formatting-only churn in unrelated files reverted
 - [x] `go vet ./...` — no issues
-- [x] `go test ./... -count=1 -timeout 180s` — all unit and integration tests pass (local worktree only; CI pending push)
+- [x] `go test ./... -count=1 -timeout 180s` — all unit and integration tests pass locally; GitHub CI matrix also passed on implementation commit `690ea3e8a7072e07ad0f3f9565ab4c338a4e364e`
 - [x] Native build (binary written outside the worktree; `/dist/` and `/rewind-bin` gitignored, no build artifacts left in tree)
 - [x] Cross-build: `windows/amd64`, `linux/amd64`, `linux/arm64`, `darwin/amd64`, `darwin/arm64` — all succeed
 - [x] `git diff --check` — no whitespace errors (LF/CRLF warnings only, no functional issues)
@@ -131,9 +131,9 @@ Only objective gates remain in this section:
 
 ## CI Requirements After Push
 
-When you push this branch, the following **must pass** in GitHub Actions before considering the FVP candidate ready:
+The following CI workflow passed on implementation commit `690ea3e8a7072e07ad0f3f9565ab4c338a4e364e`. GitHub runs it again after subsequent pushes; the current PR head must remain green before release:
 
-1. **CI workflow** (`.github/workflows/ci.yml`) — matrix on `ubuntu-latest`, `windows-latest`, `macos-latest` with pinned `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1) and `actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5` (v7.1.0), **including `TestInterruptedRestoreRecoversAfterKilledLockHolder`** (helper `TestInterruptedRestoreKillHelper`); Linux/macOS results for that test are pending until this CI run.
+1. **CI workflow** (`.github/workflows/ci.yml`) — matrix on `ubuntu-latest`, `windows-latest`, `macos-latest` with pinned `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1) and `actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5` (v7.1.0), **including `TestInterruptedRestoreRecoversAfterKilledLockHolder`** (helper `TestInterruptedRestoreKillHelper`).
 2. **Release workflow** (`.github/workflows/release.yml`) — on tag push `v*`, builds all 5 targets, generates SHA-256 sidecars, runs `actions/attest@v4` with `subject-path: dist/agent-rewind-*`, publishes via `softprops/action-gh-release@v2.6.2`.
 3. **Dependabot** — weekly updates for Go modules and GitHub Actions.
 
