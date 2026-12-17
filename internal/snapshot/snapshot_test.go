@@ -101,6 +101,28 @@ func TestRestoreRevertsTree(t *testing.T) {
 	}
 }
 
+func TestRestoreRemovesReadOnlyExtra(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "tracked.txt", "tracked")
+	target, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	extra := filepath.Join(root, "readonly-extra.txt")
+	write(t, root, "readonly-extra.txt", "remove me")
+	t.Cleanup(func() { _ = os.Chmod(extra, 0o666) })
+	if err := os.Chmod(extra, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(root, st, target); err != nil {
+		t.Fatalf("restore with read-only extra: %v", err)
+	}
+	if _, err := os.Lstat(extra); !os.IsNotExist(err) {
+		t.Fatalf("read-only extra should be deleted, stat err=%v", err)
+	}
+}
+
 func has(list []string, want string) bool {
 	for _, v := range list {
 		if v == want {
@@ -140,6 +162,27 @@ func TestCaptureDetectsSameSizeSameMtimeChange(t *testing.T) {
 	}
 	if !has(Diff(m1, m2).Modified, "a.txt") {
 		t.Fatalf("Diff should report a.txt modified, got %+v", Diff(m1, m2))
+	}
+}
+
+func TestCaptureRejectsFileChangedDuringHash(t *testing.T) {
+	root := t.TempDir()
+	write(t, root, "a.txt", "before")
+	changed := false
+	_, err := captureWithHashHook(root, nil, nil, nil, false, func(p string) {
+		if filepath.Base(p) != "a.txt" || changed {
+			return
+		}
+		changed = true
+		if err := os.WriteFile(p, []byte("after-content"), 0o644); err != nil {
+			t.Errorf("changing file after its hash: %v", err)
+		}
+	})
+	if err == nil {
+		t.Fatal("capture must fail instead of recording a file changed during hashing")
+	}
+	if !changed {
+		t.Fatal("capture did not hash the test file")
 	}
 }
 
@@ -272,6 +315,273 @@ func TestCaptureHonorsGitignore(t *testing.T) {
 	}
 	if _, ok := m.Files["public.txt"]; !ok {
 		t.Fatal("public.txt should be tracked")
+	}
+}
+
+func TestCaptureHonorsIgnoreNegationAndDirectoryRules(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	for name, content := range map[string]string{
+		"drop.log":               "ignored",
+		"important.log":          "included by negation",
+		"ignored-dir/hidden.txt": "ignored directory child",
+		"cache/drop.txt":         "ignored directory child",
+		"cache/keep.txt":         "included by negation",
+		"src/cache/keep.txt":     "not matched by root-anchored rules",
+	} {
+		write(t, root, name, content)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\n!important.log\nignored-dir/\n/cache/\n!/cache/\n/cache/*\n!/cache/keep.txt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"drop.log", "ignored-dir/hidden.txt", "cache/drop.txt"} {
+		if _, ok := m.Files[p]; ok {
+			t.Fatalf("%s should be ignored, captured: %v", p, m.Ignored)
+		}
+	}
+	for _, p := range []string{"important.log", "cache/keep.txt", "src/cache/keep.txt"} {
+		if _, ok := m.Files[p]; !ok {
+			t.Fatalf("%s should be re-included, rules: %v", p, m.Ignored)
+		}
+	}
+}
+
+func TestRestorePreservesPathsIgnoredAtCapture(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("settings.local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "settings.local", "local before capture")
+	write(t, root, "tracked.txt", "recorded")
+	target, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, ".gitignore", "# changed after capture\n")
+	write(t, root, "settings.local", "local change to keep")
+	write(t, root, "tracked.txt", "workspace change to undo")
+	if err := Restore(root, st, target); err != nil {
+		t.Fatal(err)
+	}
+	local, err := os.ReadFile(filepath.Join(root, "settings.local"))
+	if err != nil || string(local) != "local change to keep" {
+		t.Fatalf("captured-ignore path was changed: content=%q err=%v", local, err)
+	}
+	tracked, err := os.ReadFile(filepath.Join(root, "tracked.txt"))
+	if err != nil || string(tracked) != "recorded" {
+		t.Fatalf("tracked file was not restored: content=%q err=%v", tracked, err)
+	}
+}
+
+func TestRestoreSupportsFileDirectoryTransitions(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "slot", "file state")
+	fileState, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "slot")); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "slot/child.txt", "directory state")
+	directoryState, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(root, st, fileState); err != nil {
+		t.Fatalf("directory to file restore: %v", err)
+	}
+	file, err := os.ReadFile(filepath.Join(root, "slot"))
+	if err != nil || string(file) != "file state" {
+		t.Fatalf("file transition result=%q err=%v", file, err)
+	}
+	if err := Restore(root, st, directoryState); err != nil {
+		t.Fatalf("file to directory restore: %v", err)
+	}
+	child, err := os.ReadFile(filepath.Join(root, "slot", "child.txt"))
+	if err != nil || string(child) != "directory state" {
+		t.Fatalf("directory transition result=%q err=%v", child, err)
+	}
+}
+
+func TestRestoreReplacesReadOnlyDestination(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "readonly.txt", "recorded")
+	target, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "readonly.txt", "changed")
+	if err := os.Chmod(filepath.Join(root, "readonly.txt"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restore(root, st, target); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "readonly.txt"))
+	if err != nil || string(got) != "recorded" {
+		t.Fatalf("read-only destination result=%q err=%v", got, err)
+	}
+}
+
+// Regression: a captured target whose mode is read-only (0444) must restore
+// both content and mode. writeFileAtomic used to chmod the temp file to the
+// final read-only mode before setting mtimes/reopening it for write, which
+// failed on Windows and POSIX alike.
+func TestRestoreRestoresReadOnlyTargetMode(t *testing.T) {
+	root := t.TempDir()
+	readonlyPath := filepath.Join(root, "readonly.txt")
+	t.Cleanup(func() { _ = os.Chmod(readonlyPath, 0o666) })
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "readonly.txt", "recorded")
+	if err := os.Chmod(readonlyPath, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	target, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := target.Files["readonly.txt"].Mode; got != 0o444 {
+		t.Fatalf("captured mode = %o, want 444 (test premise)", got)
+	}
+	// Change the contents (must drop read-only first), then restore.
+	if err := os.Chmod(readonlyPath, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "readonly.txt", "changed")
+	if err := Restore(root, st, target); err != nil {
+		t.Fatalf("restore of read-only target: %v", err)
+	}
+	got, err := os.ReadFile(readonlyPath)
+	if err != nil || string(got) != "recorded" {
+		t.Fatalf("content after restore = %q, err=%v; want recorded", got, err)
+	}
+	info, err := os.Stat(readonlyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o444 {
+		t.Fatalf("mode after restore = %o, want 444", info.Mode().Perm())
+	}
+}
+
+func TestRestoreRemovesEmptyParentDirectories(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "keep.txt", "keep")
+	write(t, root, "deep/x/y/gone.txt", "gone")
+	// A preserved empty directory must survive untouched.
+	if err := os.MkdirAll(filepath.Join(root, "preserved-empty"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	full, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := Manifest{Version: full.Version, Files: map[string]Entry{}}
+	for p, en := range full.Files {
+		if p != "deep/x/y/gone.txt" {
+			target.Files[p] = en
+		}
+	}
+	target.Preserve = []string{"preserved-empty/"}
+	if err := Restore(root, st, target); err != nil {
+		t.Fatal(err)
+	}
+	for _, gone := range []string{"deep/x/y", "deep/x", "deep"} {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(gone))); !os.IsNotExist(err) {
+			t.Errorf("empty parent %s should be removed, stat err=%v", gone, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "preserved-empty")); err != nil {
+		t.Errorf("preserved empty directory must survive: %v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "keep.txt")); err != nil || string(b) != "keep" {
+		t.Errorf("keep.txt = %q, err=%v", b, err)
+	}
+
+	// Climbing stops at a nonempty directory: deep2/x still holds stay.txt.
+	write(t, root, "deep2/x/stay.txt", "stay")
+	write(t, root, "deep2/x/y/gone2.txt", "gone2")
+	full2, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target2 := Manifest{Version: full2.Version, Files: map[string]Entry{}}
+	for p, en := range full2.Files {
+		if p != "deep2/x/y/gone2.txt" {
+			target2.Files[p] = en
+		}
+	}
+	if err := Restore(root, st, target2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(root, "deep2", "x", "y")); !os.IsNotExist(err) {
+		t.Errorf("deep2/x/y (empty after deletion) should be removed, stat err=%v", err)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "deep2", "x", "stay.txt")); err != nil || string(b) != "stay" {
+		t.Errorf("nonempty parent must be kept with its file: %q, err=%v", b, err)
+	}
+}
+
+// Git semantics: a child cannot be re-included while its parent directory
+// remains ignored, even with a negation pattern that matches the child.
+// Once the parent itself is explicitly unignored, the child negation works.
+func TestIgnoredChildNotReincludableWhileParentIgnored(t *testing.T) {
+	parentIgnored := []string{"cache/", "!c*/keep.txt"}
+	if !IsIgnoredPath("cache/keep.txt", parentIgnored) {
+		t.Fatal("cache/keep.txt must stay ignored while parent cache/ is ignored (Git semantics)")
+	}
+	if !IsIgnoredPath("cache/drop.txt", parentIgnored) {
+		t.Fatal("cache/drop.txt must stay ignored")
+	}
+	parentUnignored := []string{"cache/", "!cache/", "!c*/keep.txt"}
+	if IsIgnoredPath("cache/keep.txt", parentUnignored) {
+		t.Fatal("cache/keep.txt must be re-included once cache/ itself is unignored")
+	}
+
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "cache/keep.txt", "keep")
+	write(t, root, "cache/drop.txt", "drop")
+	write(t, root, "top.txt", "top")
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("cache/\n!c*/keep.txt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m.Files["cache/keep.txt"]; ok {
+		t.Fatal("child of ignored dir must not be captured via negation alone")
+	}
+	if _, ok := m.Files["top.txt"]; !ok {
+		t.Fatal("top.txt should be captured")
+	}
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("cache/\n!/cache/\n!c*/keep.txt\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m2, err := Capture(root, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := m2.Files["cache/keep.txt"]; !ok {
+		t.Fatal("cache/keep.txt must be captured once the parent dir is explicitly unignored")
+	}
+}
+
+func TestValidatePathRejectsNonportableNames(t *testing.T) {
+	for _, p := range []string{"dir/./file", "CON.txt", "bad?name", "trailing.", "trailing "} {
+		if err := ValidatePath(p); err == nil {
+			t.Errorf("ValidatePath(%q) should fail", p)
+		}
 	}
 }
 

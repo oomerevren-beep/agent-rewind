@@ -1,0 +1,348 @@
+package cli
+
+import (
+	"bytes"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/oomerevren-beep/agent-rewind/internal/session"
+	"github.com/oomerevren-beep/agent-rewind/internal/snapshot"
+)
+
+func TestRecoverInterruptedRestoreUsesSavedIgnoreRules(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "settings.local"), []byte("before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("tracked before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut bytes.Buffer
+	if code := Run([]string{"init"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("init failed: %s", errOut.String())
+	}
+	e, err := newEnv(strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := snapshot.Capture(root, e.st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := before.Files["settings.local"]; !ok {
+		t.Fatal("fixture path should be tracked before the interrupted restore")
+	}
+	oldIgnore, err := e.st.Get(before.Files[".gitignore"].Hash)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Simulate the restore having replaced .gitignore, changed one file, and
+	// deleted another just before its process was interrupted.
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("settings.local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "settings.local"), []byte("partial restore"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "tracked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	j := restoreJournal{Version: 1, State: "applying", StartedAt: time.Now(), Before: before}
+	if err := writeRestoreJournal(e.restoreJournalPath(), j); err != nil {
+		t.Fatal(err)
+	}
+
+	recovered, err := e.recoverInterruptedRestore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !recovered {
+		t.Fatal("recovery should report that it rolled back an interrupted restore")
+	}
+	for name, want := range map[string]string{"settings.local": "before", "tracked.txt": "tracked before"} {
+		got, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil || string(got) != want {
+			t.Errorf("%s after recovery = %q, err=%v; want %q", name, got, err, want)
+		}
+	}
+	gotIgnore, err := os.ReadFile(filepath.Join(root, ".gitignore"))
+	if err != nil || !bytes.Equal(gotIgnore, oldIgnore) {
+		t.Errorf(".gitignore after recovery = %q, err=%v; want %q", gotIgnore, err, oldIgnore)
+	}
+	if _, err := os.Lstat(e.restoreJournalPath()); !os.IsNotExist(err) {
+		t.Errorf("recovery journal should be removed, stat err=%v", err)
+	}
+}
+
+func TestRestoreWithBackupRejectsStalePlan(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	var out, errOut bytes.Buffer
+	if code := Run([]string{"init"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("init failed: %s", errOut.String())
+	}
+	e, err := newEnv(strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("planned"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	planned, err := snapshot.Capture(root, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := session.Run{ID: "planrun1", Command: []string{"agent"}, StartedAt: time.Now()}
+	target := session.Step{RunID: run.ID, Index: 1, CreatedAt: time.Now(), Manifest: planned}
+	run.Steps = []session.Step{target}
+	if err := session.SaveRun(e.rwDir, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("changed after preview"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.restoreWithBackup([]session.Run{run}, target, target.ID(), &planned); err == nil || !strings.Contains(err.Error(), "changed after the rewind plan") {
+		t.Fatalf("stale plan should be refused, got %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(root, "tracked.txt"))
+	if err != nil || string(got) != "changed after preview" {
+		t.Fatalf("stale plan changed workspace: got %q, err=%v", got, err)
+	}
+}
+
+const (
+	killHelperEnabledEnv = "AGENT_REWIND_TEST_INTERRUPTED_RESTORE_HELPER"
+	killHelperRootEnv    = "AGENT_REWIND_TEST_INTERRUPTED_RESTORE_ROOT"
+	killHelperMarkerEnv  = "AGENT_REWIND_TEST_INTERRUPTED_RESTORE_MARKER"
+)
+
+// TestInterruptedRestoreRecoversAfterKilledLockHolder is an end-to-end
+// regression test for a process killed mid-restore: the child holds the OS
+// advisory lock with an "applying" journal and a partially mutated
+// workspace, the parent kills it, and the next ordinary command (list)
+// must acquire the now-released lock, roll the workspace back to the
+// pre-restore manifest, and remove the journal. Killing a separate
+// process (rather than simulating the state in-process) proves the
+// kernel releases the lock on process death on Windows, macOS, and
+// Linux alike.
+func TestInterruptedRestoreRecoversAfterKilledLockHolder(t *testing.T) {
+	root := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "ready")
+	rwDir := filepath.Join(root, ".rewind")
+	journalPath := filepath.Join(rwDir, restoreJournalName)
+
+	// Build the child's environment without inheriting any REWIND_ROOT
+	// or helper variables an earlier test may have left behind; the
+	// explicit values appended last are the only ones that matter.
+	childEnv := make([]string, 0, len(os.Environ())+3)
+	for _, kv := range os.Environ() {
+		if strings.HasPrefix(kv, "REWIND_ROOT=") ||
+			strings.HasPrefix(kv, killHelperEnabledEnv+"=") ||
+			strings.HasPrefix(kv, killHelperRootEnv+"=") ||
+			strings.HasPrefix(kv, killHelperMarkerEnv+"=") {
+			continue
+		}
+		childEnv = append(childEnv, kv)
+	}
+	childEnv = append(childEnv,
+		"REWIND_ROOT="+root,
+		killHelperEnabledEnv+"=1",
+		killHelperRootEnv+"="+root,
+		killHelperMarkerEnv+"="+marker,
+	)
+
+	var childOut, childErr bytes.Buffer
+	cmd := exec.Command(os.Args[0],
+		"-test.run=^TestInterruptedRestoreKillHelper$",
+		"-test.count=1",
+		"-test.timeout=10m",
+		"-test.v",
+	)
+	cmd.Env = childEnv
+	cmd.Stdout = &childOut
+	cmd.Stderr = &childErr
+	if err := cmd.Start(); err != nil {
+		t.Fatalf("starting kill helper: %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	waited := false
+	t.Cleanup(func() {
+		if waited {
+			return
+		}
+		_ = cmd.Process.Kill()
+		<-done
+		waited = true
+	})
+
+	// The marker is written only after the journal has been written,
+	// the workspace is partially mutated, and the advisory lock is held,
+	// so observing it means the child is parked at the kill point.
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			waited = true
+			t.Fatalf("kill helper exited before creating marker (err=%v)\nstdout:\n%s\nstderr:\n%s", err, childOut.String(), childErr.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			_ = cmd.Process.Kill()
+			err := <-done
+			waited = true
+			t.Fatalf("timed out waiting for kill helper marker (wait err=%v)\nstdout:\n%s\nstderr:\n%s", err, childOut.String(), childErr.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Lock, journal, and partial mutation must all be in effect through
+	// the kill; verify each before pulling the trigger.
+	if lk, err := acquireLock(rwDir); err == nil {
+		lk.Release()
+		t.Fatalf("kill helper created marker without holding the advisory lock")
+	}
+	if _, err := os.Lstat(journalPath); err != nil {
+		t.Fatalf("kill helper marker created but journal missing: %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, ".gitignore")); err != nil || string(got) != "settings.local\n" {
+		t.Fatalf("pre-kill .gitignore = %q, err=%v; want partial-restore content", got, err)
+	}
+
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatalf("killing helper: %v", err)
+	}
+	if err := <-done; err == nil {
+		waited = true
+		t.Fatalf("kill helper exited cleanly instead of being killed\nstdout:\n%s\nstderr:\n%s", childOut.String(), childErr.String())
+	}
+	waited = true
+
+	withRoot(t, root)
+	var out, errOut bytes.Buffer
+	if code := Run([]string{"list"}, strings.NewReader(""), &out, &errOut); code != 0 {
+		t.Fatalf("list after killed helper = %d\nstdout:\n%s\nstderr:\n%s\nhelper stdout:\n%s\nhelper stderr:\n%s", code, out.String(), errOut.String(), childOut.String(), childErr.String())
+	}
+	if !strings.Contains(errOut.String(), "recovered the workspace") {
+		t.Errorf("list should report recovery, stderr = %q", errOut.String())
+	}
+	for name, want := range map[string]string{
+		".gitignore":     "ignored-before.txt\n",
+		"settings.local": "before",
+		"tracked.txt":    "tracked before",
+	} {
+		got, err := os.ReadFile(filepath.Join(root, name))
+		if err != nil || string(got) != want {
+			t.Errorf("%s after recovery = %q, err=%v; want %q", name, got, err, want)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "partial.txt")); !os.IsNotExist(err) {
+		t.Errorf("partial-restore file should be removed by recovery, stat err=%v", err)
+	}
+	if _, err := os.Lstat(journalPath); !os.IsNotExist(err) {
+		t.Errorf("recovery journal should be removed, stat err=%v", err)
+	}
+}
+
+// TestInterruptedRestoreKillHelper is not a standalone test: in ordinary
+// test runs it skips immediately. The parent test above re-executes this
+// test binary with killHelperEnabledEnv=1, at which point it stages a
+// mid-restore workspace, holds the advisory lock, signals readiness via
+// the marker file, and blocks until the parent kills the process.
+func TestInterruptedRestoreKillHelper(t *testing.T) {
+	if os.Getenv(killHelperEnabledEnv) != "1" {
+		t.Skip("only runs as the killed-child helper for TestInterruptedRestoreRecoversAfterKilledLockHolder")
+	}
+	root := os.Getenv(killHelperRootEnv)
+	marker := os.Getenv(killHelperMarkerEnv)
+	if root == "" || marker == "" {
+		t.Fatalf("kill helper requires %s and %s", killHelperRootEnv, killHelperMarkerEnv)
+	}
+	if err := os.Setenv("REWIND_ROOT", root); err != nil {
+		t.Fatal(err)
+	}
+	e, err := newEnv(strings.NewReader(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	beforeFiles := map[string]string{
+		".gitignore":     "ignored-before.txt\n",
+		"settings.local": "before",
+		"tracked.txt":    "tracked before",
+	}
+	for name, content := range beforeFiles {
+		if err := os.WriteFile(filepath.Join(e.root, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{e.rwDir, filepath.Join(e.rwDir, "store"), filepath.Join(e.rwDir, "runs")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before, err := snapshot.Capture(e.root, e.st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name := range beforeFiles {
+		if _, ok := before.Files[name]; !ok {
+			t.Fatalf("pre-restore capture missing %s", name)
+		}
+	}
+
+	// Mirror restoreWithBackup's ordering: hold the OS lock, write the
+	// applying journal, then partially apply the restore. The journal data
+	// file is synced before rename, but this does not claim power-loss
+	// durability for directory metadata or the other restore artifacts.
+	lk, err := acquireLock(e.rwDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lk.Release() // unreachable when killed; the OS releases the lock on process exit
+
+	if err := writeRestoreJournal(e.restoreJournalPath(), restoreJournal{
+		Version: 1, State: "applying", StartedAt: time.Now(), Before: before,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.root, ".gitignore"), []byte("settings.local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(e.root, "settings.local"), []byte("partial restore"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(e.root, "tracked.txt")); err != nil {
+		t.Fatal(err)
+	}
+	partialPath := filepath.Join(e.root, "partial.txt")
+	if err := os.WriteFile(partialPath, []byte("partial restore"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(partialPath, 0o444); err != nil {
+		t.Fatal(err)
+	}
+
+	// Marker last: once it exists the parent knows the lock is held,
+	// the journal has been written, and the mutations above are visible.
+	if err := os.WriteFile(marker, []byte("ready\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case <-time.After(5 * time.Minute):
+		t.Fatal("parent did not kill the interrupted-restore helper within five minutes")
+	}
+}

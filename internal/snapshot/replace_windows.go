@@ -29,3 +29,25 @@ func replaceFile(source, destination string) error {
 	}
 	return windows.MoveFileEx(src, dst, windows.MOVEFILE_REPLACE_EXISTING|windows.MOVEFILE_WRITE_THROUGH)
 }
+
+// removeFile deletes path, clearing the read-only attribute first when the
+// path is a regular file without the write bit. Windows refuses to delete a
+// read-only file, so an extra 0444 file or an orphaned .rewind-restore-*
+// temp could otherwise survive every restore and recovery attempt. Symlinks
+// are unlinked without chmod — the link itself is
+// removed and its target is never touched — and directories are left to the
+// plain os.Remove call sites. Callers must only pass paths already decided
+// for deletion: preserved/ignored paths never reach this helper, so they are
+// neither removed nor chmodded.
+func removeFile(path string) error {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return err
+	}
+	if info.Mode().IsRegular() && info.Mode().Perm()&0o200 == 0 {
+		if err := os.Chmod(path, 0o666); err != nil {
+			return err
+		}
+	}
+	return os.Remove(path)
+}

@@ -1,6 +1,8 @@
 .rewind/
 rewind.exe
 /rewind
+/dist/
+/rewind-bin
 *.tar.gz
 
 todo.md

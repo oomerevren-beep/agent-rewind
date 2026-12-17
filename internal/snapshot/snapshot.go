@@ -224,13 +224,15 @@ func isIgnored(relSlash string, patterns []string, isDir bool) bool {
 			} else if strings.HasPrefix(pattern, `\!`) || strings.HasPrefix(pattern, `\#`) {
 				pattern = pattern[1:]
 			}
+			rootAnchored := strings.HasPrefix(pattern, "/")
 			directoryOnly := strings.HasSuffix(pattern, "/")
-			pattern = strings.Trim(pattern, "/")
+			pattern = strings.TrimPrefix(pattern, "/")
+			pattern = strings.TrimSuffix(pattern, "/")
 			if pattern == "" || (directoryOnly && !candidateIsDir) {
 				continue
 			}
 			matched := false
-			if strings.Contains(pattern, "/") {
+			if rootAnchored || strings.Contains(pattern, "/") {
 				matched = matchSegments(pattern, candidate)
 			} else {
 				matched, _ = path.Match(pattern, candidate[len(candidate)-1])
@@ -289,6 +291,10 @@ func captureWithIgnorePatterns(root string, st *store.Store, prev *Manifest, pat
 }
 
 func capture(root string, st *store.Store, prev *Manifest, patterns []string, useProvidedPatterns bool) (Manifest, error) {
+	return captureWithHashHook(root, st, prev, patterns, useProvidedPatterns, nil)
+}
+
+func captureWithHashHook(root string, st *store.Store, prev *Manifest, patterns []string, useProvidedPatterns bool, afterHash func(string)) (Manifest, error) {
 	_ = prev
 	root, err := filepath.Abs(root)
 	if err != nil {
@@ -336,31 +342,14 @@ func capture(root string, st *store.Store, prev *Manifest, patterns []string, us
 		if info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 			return nil // symlinks/special files are out of scope
 		}
-		entry := Entry{}
-		if st != nil {
-			h, herr := st.PutFile(p)
-			if herr != nil {
-				return fmt.Errorf("snapshot %s: %w", relSlash, herr)
+		entry, err := captureFileEntry(p, relSlash, st, info, func() {
+			if afterHash != nil {
+				afterHash(p)
 			}
-			entry.Hash = h
-		} else {
-			h, herr := store.HashFile(p)
-			if herr != nil {
-				return fmt.Errorf("snapshot %s: %w", relSlash, herr)
-			}
-			entry.Hash = h
+		})
+		if err != nil {
+			return fmt.Errorf("snapshot %s: %w", relSlash, err)
 		}
-		after, aerr := os.Lstat(p)
-		if aerr != nil {
-			return fmt.Errorf("stat %s after reading: %w", relSlash, aerr)
-		}
-		if after.Mode()&os.ModeSymlink != 0 || !os.SameFile(info, after) || info.Size() != after.Size() ||
-			info.Mode() != after.Mode() || !info.ModTime().Equal(after.ModTime()) {
-			return fmt.Errorf("%s changed while taking a snapshot; retry when the write settles", relSlash)
-		}
-		entry.Size = after.Size()
-		entry.Mode = uint32(after.Mode().Perm())
-		entry.ModTime = after.ModTime().UnixNano()
 		m.Files[relSlash] = entry
 		return nil
 	})
@@ -368,6 +357,38 @@ func capture(root string, st *store.Store, prev *Manifest, patterns []string, us
 		return Manifest{}, fmt.Errorf("capturing tree: %w", err)
 	}
 	return m, nil
+}
+
+func captureFileEntry(p, relSlash string, st *store.Store, before os.FileInfo, afterHash func()) (Entry, error) {
+	entry := Entry{}
+	if st != nil {
+		h, err := st.PutFile(p)
+		if err != nil {
+			return Entry{}, err
+		}
+		entry.Hash = h
+	} else {
+		h, err := store.HashFile(p)
+		if err != nil {
+			return Entry{}, err
+		}
+		entry.Hash = h
+	}
+	if afterHash != nil {
+		afterHash()
+	}
+	after, err := os.Lstat(p)
+	if err != nil {
+		return Entry{}, fmt.Errorf("stat after reading: %w", err)
+	}
+	if after.Mode()&os.ModeSymlink != 0 || !os.SameFile(before, after) || before.Size() != after.Size() ||
+		before.Mode() != after.Mode() || !before.ModTime().Equal(after.ModTime()) {
+		return Entry{}, fmt.Errorf("%s changed while taking a snapshot; retry when the write settles", relSlash)
+	}
+	entry.Size = after.Size()
+	entry.Mode = uint32(after.Mode().Perm())
+	entry.ModTime = after.ModTime().UnixNano()
+	return entry, nil
 }
 
 // Diff computes the change from a to b.
@@ -614,15 +635,16 @@ func writeFileAtomic(full string, data []byte, mode os.FileMode, e Entry) error 
 		return err
 	}
 	tmpPath := tmp.Name()
-	defer os.Remove(tmpPath)
+	// removeFile (not os.Remove) so a leftover temp from an earlier version
+	// or a failed operation can still be cleaned up on Windows.
+	defer removeFile(tmpPath)
 	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
 		return err
 	}
-	if err := tmp.Chmod(mode); err != nil {
-		_ = tmp.Close()
-		return err
-	}
+	// The final mode is applied only after the mtime handling below, which
+	// closes and reopens the temp file for writing: chmod-ing to a read-only
+	// target mode (e.g. 0444) first would make that reopen fail.
 	if e.ModTime > 0 {
 		t := time.Unix(0, e.ModTime)
 		if err := tmp.Close(); err != nil {
@@ -643,7 +665,50 @@ func writeFileAtomic(full string, data []byte, mode os.FileMode, e Entry) error 
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return replaceFile(tmpPath, full)
+	// Keep the sibling temp writable until after the atomic replacement.
+	// If the process dies before replacement, recovery can remove it even
+	// when the requested final mode is read-only. If it dies after replace
+	// but before chmod, the journal still lets recovery restore the old mode.
+	if err := replaceFile(tmpPath, full); err != nil {
+		return err
+	}
+	return os.Chmod(full, mode)
+}
+
+// ValidateRestoreTarget checks everything Restore validates about the
+// target manifest itself, before any workspace mutation: preserve/ignore
+// rule sanity, manifest shape, per-path safety (ValidatePath), refusal of
+// paths matched by patterns (the live rules for a normal restore, a
+// recovery manifest's recorded rules for RestoreRecovery), refusal of
+// paths the target itself marks preserved, and blob hash shape.
+//
+// Plan/dry-run calls this with the live patterns so it can never present a
+// restore as executable when the live rules would make Restore refuse it.
+func ValidateRestoreTarget(m Manifest, patterns []string) error {
+	if err := ValidatePreservePatterns(m.Preserve); err != nil {
+		return err
+	}
+	if err := ValidateIgnorePatterns(m.Ignored); err != nil {
+		return err
+	}
+	if err := ValidateManifestShape(m); err != nil {
+		return err
+	}
+	for p := range m.Files {
+		if err := ValidatePath(p); err != nil {
+			return err
+		}
+		if IsIgnoredPath(p, patterns) {
+			return fmt.Errorf("path %q is matched by .gitignore/.rewindignore; refusing to restore an explicitly ignored file", p)
+		}
+		if IsIgnoredPath(p, append(m.Ignored, m.Preserve...)) {
+			return fmt.Errorf("path %q is also marked for preservation", p)
+		}
+		if !store.ValidHash(m.Files[p].Hash) {
+			return fmt.Errorf("restoring %s: invalid blob hash", p)
+		}
+	}
+	return nil
 }
 
 // Restore makes the tree at root match manifest m: extra files are deleted,
@@ -685,30 +750,12 @@ func restore(root string, st *store.Store, m Manifest, recovery bool) error {
 	if recovery {
 		patterns = m.Ignored
 	}
-	if err := ValidatePreservePatterns(m.Preserve); err != nil {
-		return err
-	}
-	if err := ValidateIgnorePatterns(m.Ignored); err != nil {
-		return err
-	}
-	if err := ValidateManifestShape(m); err != nil {
+	if err := ValidateRestoreTarget(m, patterns); err != nil {
 		return err
 	}
 	verified := map[string]bool{}
 	for p := range m.Files {
-		if err := ValidatePath(p); err != nil {
-			return err
-		}
-		if IsIgnoredPath(p, patterns) {
-			return fmt.Errorf("path %q is matched by .gitignore/.rewindignore; refusing to restore an explicitly ignored file", p)
-		}
-		if IsIgnoredPath(p, append(m.Ignored, m.Preserve...)) {
-			return fmt.Errorf("path %q is also marked for preservation", p)
-		}
 		en := m.Files[p]
-		if !store.ValidHash(en.Hash) {
-			return fmt.Errorf("restoring %s: invalid blob hash", p)
-		}
 		if !verified[en.Hash] {
 			if err := st.Verify(en.Hash); err != nil {
 				return fmt.Errorf("preflighting %s: %w", p, err)
@@ -741,7 +788,11 @@ func restore(root string, st *store.Store, m Manifest, recovery bool) error {
 				continue
 			}
 			full := filepath.Join(root, filepath.FromSlash(p))
-			if err := os.Remove(full); err != nil && !os.IsNotExist(err) {
+			// Preserved/ignored paths continued above, so removeFile only
+			// ever sees paths already decided for deletion. It clears the
+			// read-only attribute on Windows (0444 extras and orphaned
+			// .rewind-restore-* temps) instead of failing to delete them.
+			if err := removeFile(full); err != nil && !os.IsNotExist(err) {
 				return fmt.Errorf("removing %s: %w", p, err)
 			}
 			empties = append(empties, filepath.Dir(full))
@@ -749,19 +800,36 @@ func restore(root string, st *store.Store, m Manifest, recovery bool) error {
 	}
 	empties = append(empties, replaceDirs...)
 	sort.Slice(empties, func(i, j int) bool { return len(empties[i]) > len(empties[j]) })
-	seenDirs := map[string]bool{}
 	replacementDirs := map[string]bool{}
 	for _, d := range replaceDirs {
 		replacementDirs[filepath.Clean(d)] = true
 	}
+	// Remove each emptied directory, then keep climbing while parents are
+	// empty too — up to (but never including) the workspace root. Climbing
+	// stops at the first nonempty directory and never enters a preserved or
+	// protected path.
 	for _, d := range empties {
-		d = filepath.Clean(d)
-		if d == root || seenDirs[d] || !strings.HasPrefix(d, root+string(filepath.Separator)) {
-			continue
-		}
-		seenDirs[d] = true
-		if err := os.Remove(d); err != nil && !os.IsNotExist(err) && replacementDirs[d] {
-			return fmt.Errorf("preparing file target at %s: %w", d, err)
+		cur := filepath.Clean(d)
+		first := true
+		for cur != root && strings.HasPrefix(cur, root+string(filepath.Separator)) {
+			rel, rerr := filepath.Rel(root, cur)
+			if rerr != nil {
+				break
+			}
+			relSlash := filepath.ToSlash(rel)
+			if IsIgnoredPath(relSlash, append(m.Ignored, m.Preserve...)) || IsProtectedPath(relSlash) {
+				break
+			}
+			err := os.Remove(cur)
+			if err == nil || os.IsNotExist(err) {
+				cur = filepath.Dir(cur)
+				first = false
+				continue
+			}
+			if first && replacementDirs[cur] {
+				return fmt.Errorf("preparing file target at %s: %w", cur, err)
+			}
+			break // nonempty or otherwise unremovable: stop climbing this chain
 		}
 	}
 	// Write files whose content differs.
@@ -780,14 +848,16 @@ func restore(root string, st *store.Store, m Manifest, recovery bool) error {
 		// Never write through a symlink file: remove the link, then atomically
 		// install a regular file (the link's former target stays untouched).
 		if li, err := os.Lstat(full); err == nil && li.Mode()&os.ModeSymlink != 0 {
-			if err := os.Remove(full); err != nil {
+			if err := removeFile(full); err != nil {
 				return fmt.Errorf("removing symlink %s: %w", p, err)
 			}
 		}
 		if cur, ok := current.Files[p]; ok && cur.Hash == want.Hash {
 			// Content already right; still restore mode/mtime fidelity.
 			if want.Mode != 0 && cur.Mode != want.Mode {
-				_ = os.Chmod(full, os.FileMode(want.Mode))
+				if err := os.Chmod(full, os.FileMode(want.Mode)); err != nil {
+					return fmt.Errorf("restoring mode for %s: %w", p, err)
+				}
 			}
 			applyMtime(full, want)
 			continue

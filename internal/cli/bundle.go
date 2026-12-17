@@ -111,9 +111,31 @@ func sanitizeExportSteps(steps []session.Step, patterns []string) []session.Step
 }
 
 func (e env) cmdExport(args []string, stdout io.Writer) error {
+	// Reject malformed flag use up front: silently dropping a trailing
+	// --exclude, treating a blank --from as absent, or ignoring an extra
+	// operand would widen the export beyond what the user asked for.
+	for i, a := range args {
+		switch {
+		case a == "--exclude":
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "--") {
+				return fmt.Errorf("--exclude requires a value")
+			}
+		case a == "--from":
+			if i+1 >= len(args) || strings.TrimSpace(args[i+1]) == "" || strings.HasPrefix(args[i+1], "--") {
+				return fmt.Errorf("--from requires a step value")
+			}
+		case strings.HasPrefix(a, "--from="):
+			if strings.TrimSpace(strings.TrimPrefix(a, "--from=")) == "" {
+				return fmt.Errorf("--from requires a step value")
+			}
+		}
+	}
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
 		return fmt.Errorf("usage: rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file.rewind.tar.gz]")
+	}
+	if len(f.rest) > 1 {
+		return fmt.Errorf("export: unexpected extra operand %q (usage: rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file.rewind.tar.gz])", f.rest[1])
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
@@ -377,6 +399,21 @@ func validateManifest(m snapshot.Manifest, where string, patterns []string) erro
 	return nil
 }
 
+// validateStepChangePaths checks the human-facing Added/Modified/Deleted
+// path lists carried by a step record. They never drive a restore, but
+// they are displayed by show/timeline and must not smuggle unsafe or
+// control-character paths into an installed run.
+func validateStepChangePaths(s session.Step, where string) error {
+	for _, list := range [][]string{s.Added, s.Modified, s.Deleted} {
+		for _, p := range list {
+			if err := snapshot.ValidatePath(p); err != nil {
+				return fmt.Errorf("%s: invalid changed path %q: %w", where, p, err)
+			}
+		}
+	}
+	return nil
+}
+
 func (e env) cmdImport(args []string, stdout io.Writer) error {
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
@@ -513,6 +550,12 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 	if !slices.Equal(stagedRunRec.Command, meta.Run.Command) {
 		return fmt.Errorf("run.json command does not match the bundle envelope")
 	}
+	if stagedRunRec.Name != meta.Run.Name {
+		return fmt.Errorf("run.json name %q does not match the bundle envelope name %q", stagedRunRec.Name, meta.Run.Name)
+	}
+	if err := validateStepChangePaths(meta.Step, "exported step"); err != nil {
+		return err
+	}
 	stepFiles, _ := filepath.Glob(filepath.Join(stagedRun, "steps", "*.json"))
 	var stagedSteps []session.Step
 	seenIdx := map[int]bool{}
@@ -537,6 +580,9 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 			return fmt.Errorf("step %d belongs to run %q, not %q", s.Index, s.RunID, meta.Run.ID)
 		}
 		if err := validateManifest(s.Manifest, "step "+filepath.Base(sf), patterns); err != nil {
+			return err
+		}
+		if err := validateStepChangePaths(s, "step "+filepath.Base(sf)); err != nil {
 			return err
 		}
 		stagedSteps = append(stagedSteps, s)

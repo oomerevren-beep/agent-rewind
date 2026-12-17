@@ -455,6 +455,24 @@ func (e env) cmdPlan(args []string, stdout io.Writer) error {
 }
 
 func (e env) makeRewindPlan(target snapshot.Manifest) (snapshot.Manifest, snapshot.DiffResult, error) {
+	// Preflight with exactly the checks Restore applies, against the live
+	// ignore rules: a plan must never look executable when Restore would
+	// refuse it (e.g. a path the target contains is now ignored).
+	if err := snapshot.ValidateRestoreTarget(target, snapshot.LoadIgnorePatterns(e.root)); err != nil {
+		return snapshot.Manifest{}, snapshot.DiffResult{}, err
+	}
+	if e.st != nil {
+		verified := map[string]bool{}
+		for _, en := range target.Files {
+			if verified[en.Hash] {
+				continue
+			}
+			if err := e.st.Verify(en.Hash); err != nil {
+				return snapshot.Manifest{}, snapshot.DiffResult{}, fmt.Errorf("plan target blob unavailable: %w", err)
+			}
+			verified[en.Hash] = true
+		}
+	}
 	current, err := snapshot.Capture(e.root, nil, nil)
 	if err != nil {
 		return snapshot.Manifest{}, snapshot.DiffResult{}, err
@@ -567,6 +585,13 @@ func (e env) gotoRef(ref string, yes, dryRun bool, stdin io.Reader, stdout, stde
 
 // restoreWithBackup snapshots the current tree as an undoable run, then
 // restores the target step's manifest.
+//
+// The stale-plan equality check is a point-in-time check taken under the
+// workspace lock: it catches changes since the plan was shown by other
+// rewind processes and any other lock-cooperating tool. Processes that
+// ignore .rewind/lock — arbitrary editors, for example — can still write
+// during the restore itself; the OS advisory lock coordinates cooperating
+// processes only, it is not a freeze on other writers.
 func (e env) restoreWithBackup(runs []session.Run, target session.Step, ref string, expected *snapshot.Manifest) error {
 	lk, err := acquireLock(e.rwDir)
 	if err != nil {

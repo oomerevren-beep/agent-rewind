@@ -128,7 +128,7 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 							Manifest: cur,
 						})
 						last = cur
-						_ = session.SaveRun(rwDir, run) // crash-safe: persist each step
+						_ = session.SaveRun(rwDir, run) // persist each step as the run proceeds
 						fmt.Fprintf(opts.Stderr, "[rewind] step %d: %s\n", idx, summarize(d))
 					}
 				}
@@ -170,6 +170,13 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 	run.ExitCode = exitCode
 	if err := session.SaveRun(rwDir, run); err != nil {
 		return run, exitCode, err
+	}
+	// A failed final capture must not vanish silently: changes after the
+	// last poll were not recorded, so say so explicitly (the run record
+	// above is still saved). Poll-tick capture failures stay best-effort —
+	// the next tick, or this final one, retries.
+	if ferr != nil {
+		return run, exitCode, fmt.Errorf("final snapshot capture failed for run %s; changes after the last successful poll were not recorded: %w", run.ID, ferr)
 	}
 	fmt.Fprintf(opts.Stderr, "[rewind] done: %d step(s), exit %d. Rewind with: rewind %d (baseline) .. rewind %d (final), or `rewind timeline`.\n",
 		len(run.Steps), exitCode, 1, len(run.Steps))
