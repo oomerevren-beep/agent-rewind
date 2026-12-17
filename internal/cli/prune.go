@@ -223,7 +223,7 @@ func (e env) cmdPrune(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "store: %d blob(s), %d bytes; %d referenced, %d unreferenced (%d bytes)\n",
 		len(inv), totalBytes, len(inv)-len(orphans), len(orphans), orphanBytes)
 	if f.dryRun {
-		fmt.Fprintln(stdout, "dry-run: nothing deleted (run `rewind prune` to delete)")
+		fmt.Fprintln(stdout, "dry-run: nothing deleted (run `agent-rewind prune` to delete)")
 		return nil
 	}
 	freed := 0

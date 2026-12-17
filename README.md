@@ -1,6 +1,7 @@
 # agent-rewind — time machine for coding agents
 
 [![CI](https://github.com/oomerevren-beep/agent-rewind/actions/workflows/ci.yml/badge.svg)](https://github.com/oomerevren-beep/agent-rewind/actions/workflows/ci.yml)
+[![Latest Release](https://img.shields.io/github/v/release/oomerevren-beep/agent-rewind?label=latest%20release)](https://github.com/oomerevren-beep/agent-rewind/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 **Your coding agent just ran for 15 minutes and broke the project at step 8. Rewind to step 7 — and fork from there with a different model.**
@@ -14,20 +15,20 @@
 It is agent-agnostic: wrap `claude`, `codex`, `aider`, a shell script, anything.
 
 ```text
-$ rewind run --interval 500ms -- claude "add auth"
+$ agent-rewind run --interval 500ms -- claude "add auth"
 
-[rewind] run 20261216-192633-218c85: claude (recording to .rewind/runs/…)
+[agent-rewind] run 20261216-192633-218c85: claude (recording to .rewind/runs/…)
 agent: editing auth.ts…
-[rewind] step 2: +auth.ts
-[rewind] step 3: ~index.ts
-[rewind] step 4: +package.json ~package-lock.json
+[agent-rewind] step 2: +auth.ts
+[agent-rewind] step 3: ~index.ts
+[agent-rewind] step 4: +package.json ~package-lock.json
 agent: tests failing, trying a quick hack…
-[rewind] step 5: ~auth.ts +hacky-shim.ts
-[rewind] done: 5 step(s), exit 0
+[agent-rewind] step 5: ~auth.ts +hacky-shim.ts
+[agent-rewind] done: 5 step(s), exit 0
 
-$ rewind 1            # back to before the agent touched anything
-$ rewind timeline     # step-by-step tree of every run
-$ rewind fork 2 -- codex "implement auth properly, no hacks"
+$ agent-rewind 1            # back to before the agent touched anything
+$ agent-rewind timeline     # step-by-step tree of every run
+$ agent-rewind fork 2 -- codex "implement auth properly, no hacks"
 ```
 
 ## The problem
@@ -44,41 +45,42 @@ Observability tools show you API logs and token spend — they can't restore you
 Single static binary, zero runtime dependencies:
 
 ```sh
-# from source (Go 1.24.2+, matching go.mod)
+# from source (Go 1.24.2+, matching go.mod) — installs as `agent-rewind`
 go install github.com/oomerevren-beep/agent-rewind@latest
 
 # or download a release binary for your platform from GitHub Releases
+# (release artifacts are named `agent-rewind-*`)
 ```
 
 ## Quickstart (60 seconds)
 
 ```sh
 cd your-project
-rewind init                                  # creates .rewind/, adds it to .gitignore
+agent-rewind init                                  # creates .rewind/, adds it to .gitignore
 
-rewind run -- claude                         # wrap any agent command
-rewind run --interval 500ms -- codex "…"     # finer step granularity
-rewind run -- ./your-build-script.sh         # works for plain commands too
+agent-rewind run -- claude                         # wrap any agent command
+agent-rewind run --interval 500ms -- codex "…"     # finer step granularity
+agent-rewind run -- ./your-build-script.sh         # works for plain commands too
 
-rewind timeline                              # see every step of every run
-rewind diff r1s1 r1s4                       # compare recorded steps by file
-rewind plan r1s2                            # preview the exact rewind file list
-rewind show 3                                # what changed at step 3 (+ terminal log tail)
-rewind 2 --yes                               # restore the workspace to step 2
-rewind fork 2 -- aider --model ollama/gpt-oss   # …or continue from step 2 differently
-rewind ui                                    # interactive timeline picker (TUI)
+agent-rewind timeline                              # see every step of every run
+agent-rewind diff r1s1 r1s4                       # compare recorded steps by file
+agent-rewind plan r1s2                            # preview the exact rewind file list
+agent-rewind show 3                                # what changed at step 3 (+ terminal log tail)
+agent-rewind 2 --yes                               # restore the workspace to step 2
+agent-rewind fork 2 -- aider --model ollama/gpt-oss   # …or continue from step 2 differently
+agent-rewind ui                                    # interactive timeline picker (TUI)
 
-rewind export 2                              # -> rewind-r1s2.tar.gz, shareable
-rewind export 4 --from 2 --no-log            # share steps 2–4 without terminal output
-rewind export 4 --step-only --no-log         # share only step 4, without terminal output
-rewind export 4 --step-only --no-log --redact-command --redact-name --exclude '*.local'
-rewind import rewind-r1s2.tar.gz             # on another machine / in a PR review
-rewind doctor                                # verify the store's integrity
+agent-rewind export 2                              # -> rewind-r1s2.tar.gz, shareable
+agent-rewind export 4 --from 2 --no-log            # share steps 2–4 without terminal output
+agent-rewind export 4 --step-only --no-log         # share only step 4, without terminal output
+agent-rewind export 4 --step-only --no-log --redact-command --redact-name --exclude '*.local'
+agent-rewind import rewind-r1s2.tar.gz             # on another machine / in a PR review
+agent-rewind doctor                                # verify the store's integrity
 ```
 
-**Safe by construction:** every rewind first auto-saves the current workspace as a backup run, shows the files it will remove, replace, or restore, and records a recovery journal before changing files. If the process is terminated while the operating system remains running, the next rewind command attempts to return the workspace to its pre-restore state. Recovery from power loss, an OS crash, or storage that loses unsynced writes is not guaranteed. `rewind r2s1 --yes` undoes a completed rewind; `rewind 2 --dry-run` or `rewind plan 2` shows the plan without changing the workspace.
+**Safe by construction:** every rewind first auto-saves the current workspace as a backup run, shows the files it will remove, replace, or restore, and records a recovery journal before changing files. If the process is terminated while the operating system remains running, the next `agent-rewind` command attempts to return the workspace to its pre-restore state. Recovery from power loss, an OS crash, or storage that loses unsynced writes is not guaranteed. `agent-rewind r2s1 --yes` undoes a completed rewind; `agent-rewind 2 --dry-run` or `agent-rewind plan 2` shows the plan without changing the workspace.
 
-Steps are addressed three ways: `3` (step 3 of the latest run), `r2s3` (step 3 of run 2), or a full/prefix step id shown by `rewind list`.
+Steps are addressed three ways: `3` (step 3 of the latest run), `r2s3` (step 3 of run 2), or a full/prefix step id shown by `agent-rewind list`.
 
 ## How it works
 
@@ -108,41 +110,41 @@ Default exclusions: `.git`, `.rewind`, `node_modules`, `.venv`, `target`, `dist`
 
 | Command | What it does |
 |---|---|
-| `rewind run [--interval 1s] [--name N] -- <cmd...>` | Wrap a command; record steps + output live |
-| `rewind list` | Runs overview (ids, step counts, exit codes, fork parents) |
-| `rewind timeline` | Step-by-step tree across all runs |
-| `rewind diff <a> <b>` | Added, changed, and deleted paths between recorded steps |
-| `rewind plan <step>` / `rewind <step> --dry-run` | Preview the paths a rewind will remove, replace, or restore |
-| `rewind show <step>` | One step's changes + terminal log tail |
-| `rewind <step>` / `rewind goto <step>` | Restore workspace to a step (prompts unless `--yes`) |
-| `rewind fork <step> -- <cmd...>` | Restore to a step, then run a new command from there |
-| `rewind ui` | Interactive timeline picker (full-screen TUI on a terminal) |
-| `rewind export <step> [--from step] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out f]` | Share a whole run, step range, or one step; omit logs, redact metadata, or exclude paths |
-| `rewind import <bundle>` | Verify + install a bundle's run and blobs |
-| `rewind init` / `rewind doctor` | Initialize `.rewind/` / verify store integrity (+ warnings) |
-| `rewind prune [--dry-run] [--older-than 30d] [--keep-last 1]` | Delete old runs (retention) + blobs no manifest references; fails closed on unreadable session data |
+| `agent-rewind run [--interval 1s] [--name N] -- <cmd...>` | Wrap a command; record steps + output live |
+| `agent-rewind list` | Runs overview (ids, step counts, exit codes, fork parents) |
+| `agent-rewind timeline` | Step-by-step tree across all runs |
+| `agent-rewind diff <a> <b>` | Added, changed, and deleted paths between recorded steps |
+| `agent-rewind plan <step>` / `agent-rewind <step> --dry-run` | Preview the paths a rewind will remove, replace, or restore |
+| `agent-rewind show <step>` | One step's changes + terminal log tail |
+| `agent-rewind <step>` / `agent-rewind goto <step>` | Restore workspace to a step (prompts unless `--yes`) |
+| `agent-rewind fork <step> -- <cmd...>` | Restore to a step, then run a new command from there |
+| `agent-rewind ui` | Interactive timeline picker (full-screen TUI on a terminal) |
+| `agent-rewind export <step> [--from step] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out f]` | Share a whole run, step range, or one step; omit logs, redact metadata, or exclude paths |
+| `agent-rewind import <bundle>` | Verify + install a bundle's run and blobs |
+| `agent-rewind init` / `agent-rewind doctor` | Initialize `.rewind/` / verify store integrity (+ warnings) |
+| `agent-rewind prune [--dry-run] [--older-than 30d] [--keep-last 1]` | Delete old runs (retention) + blobs no manifest references; fails closed on unreadable session data |
 
 Run from your project root. Try the bundled demo (needs Go):
 
 ```sh
-./scripts/demo.sh        # macOS/Linux
-./scripts/demo.ps1       # Windows PowerShell
+./scripts/demo.sh        # macOS/Linux (builds binary as ./rewind)
+./scripts/demo.ps1       # Windows PowerShell (builds binary as ./rewind.exe)
 ```
+
+> **Note:** The `go install` command produces a binary named `agent-rewind`. The demo scripts build locally as `rewind`/`rewind.exe` for brevity. Both work identically — use whichever name your binary has.
 
 ## Honest limitations (MVP)
 
 - Step resolution is the polling interval — we capture *filesystem states*, not the agent's internal reasoning tokens, and intermediate states that start and finish within one interval are missed. (Agent-native hooks/MCP capture is on the roadmap.)
 - The wrapped command's stdout is piped (not a PTY), so interactive TUIs run by the agent may look plainer. Scriptable agents (`claude -p`, `codex exec`, …) work great.
 - Symlinked files are skipped; very large files are hashed in full on first sight.
-- Run `rewind` from the project root (one workspace per `.rewind/`).
+- Run `agent-rewind` from the project root (one workspace per `.rewind/`).
 
-The first FVP supports root-level `.gitignore` and `.rewindignore` rules, and an agent-agnostic command wrapper. Nested `.gitignore` files, PTY fidelity, and native agent hooks remain explicit roadmap items. Public release binaries include SHA-256 sidecars and Sigstore-signed SLSA provenance attestations (via `actions/attest`); verify a downloaded binary with `gh attestation verify <binary> --repo oomerevren-beep/agent-rewind`. Binaries are not code-signed.
+This release supports root-level `.gitignore` and `.rewindignore` rules and an agent-agnostic command wrapper. Nested `.gitignore` files, PTY fidelity, and native agent hooks remain on the roadmap. Release artifacts include SHA-256 sidecars. Releases built with the current [release workflow](.github/workflows/release.yml) also include Sigstore-signed SLSA provenance; earlier releases may not have an attestation. Binaries are not code-signed. Verify an available attestation with `gh attestation verify <binary> --repo oomerevren-beep/agent-rewind`.
 
 ## Roadmap
 
 PTY streaming · agent-native step hooks (Claude Code/Codex plugins, MCP call capture) · git-shadow mode · VS Code extension · bundle hosting/viewer
-
-Current FVP release gates and known gaps are tracked in [FVP readiness](docs/FVP-READINESS.md).
 
 ## Contributing
 

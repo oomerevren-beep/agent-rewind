@@ -57,6 +57,12 @@ func writeRestoreJournal(path string, j restoreJournal) error {
 // applying journal means the previous process did not commit; restore its
 // pre-operation snapshot before allowing the requested command to continue.
 func (e env) recoverInterruptedRestore() (bool, error) {
+	return e.recoverInterruptedRestoreCheckpoint(nil)
+}
+
+// recoverInterruptedRestoreCheckpoint accepts an optional callback for child-
+// process interruption tests. Normal command startup calls the nil-hook path.
+func (e env) recoverInterruptedRestoreCheckpoint(checkpoint func(string)) (bool, error) {
 	path := e.restoreJournalPath()
 	info, err := os.Lstat(path)
 	if os.IsNotExist(err) {
@@ -85,8 +91,22 @@ func (e env) recoverInterruptedRestore() (bool, error) {
 		return false, fmt.Errorf("restore journal has unsupported version/state (%d/%q); inspect %s", j.Version, j.State, path)
 	}
 	if j.State == "applying" {
-		if err := snapshot.RestoreRecovery(e.root, e.st, j.Before); err != nil {
-			return false, fmt.Errorf("interrupted restore recovery failed; journal remains at %s: %w", path, err)
+		if checkpoint != nil {
+			checkpoint("before-restore-recovery")
+		}
+		var recoveryErr error
+		if checkpoint == nil {
+			recoveryErr = snapshot.RestoreRecovery(e.root, e.st, j.Before)
+		} else {
+			recoveryErr = snapshot.RestoreRecoveryWithCheckpoint(e.root, e.st, j.Before, func(stage string) {
+				checkpoint("recovery-" + stage)
+			})
+		}
+		if recoveryErr != nil {
+			return false, fmt.Errorf("interrupted restore recovery failed; journal remains at %s: %w", path, recoveryErr)
+		}
+		if checkpoint != nil {
+			checkpoint("after-restore-recovery-before-journal-removal")
 		}
 	}
 	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {

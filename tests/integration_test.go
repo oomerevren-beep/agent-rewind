@@ -113,7 +113,7 @@ func TestEndToEnd(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("run exit %d:\n%s", code, out)
 	}
-	for _, want := range []string{"agent: wrote step1.txt", "[rewind] step 2", "[rewind] step 3", "agent: oops, broke the build"} {
+	for _, want := range []string{"agent: wrote step1.txt", "[agent-rewind] step 2", "[agent-rewind] step 3", "agent: oops, broke the build"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("run output missing %q:\n%s", want, out)
 		}

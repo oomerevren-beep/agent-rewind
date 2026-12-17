@@ -1,6 +1,8 @@
 .rewind/
 rewind.exe
 /rewind
+/agent-rewind
+/agent-rewind.exe
 /dist/
 /rewind-bin
 *.tar.gz

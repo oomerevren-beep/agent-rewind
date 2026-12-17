@@ -22,33 +22,33 @@ var version = "dev"
 const helpText = `agent-rewind — time machine for coding agents
 
 Usage:
-  rewind run [--interval 1s] [--name N] -- <agent command...>   record a run
-  rewind list                                                   list runs & steps
-  rewind timeline                                               step-by-step tree
-  rewind diff <from> <to>                                       compare two recorded steps
-  rewind plan <step>                                            preview files changed by a rewind
-  rewind show <step>                                            diff of one step
-  rewind <step> [--yes] [--dry-run]                             rewind workspace to a step
-  rewind goto <step> [--yes] [--dry-run]                        same as above
-  rewind fork <step> -- <command...>                            rewind, then run a new command from there
-  rewind ui                                                     interactive timeline picker
-  rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file]
-  rewind import <file.rewind.tar.gz>                            import a bundle
-  rewind init                                                   create .rewind/ in this directory
-  rewind doctor                                                 verify store integrity
-  rewind prune [--dry-run] [--older-than 30d] [--keep-last 1]   delete old runs + unreferenced blobs
-  rewind version
+  agent-rewind run [--interval 1s] [--name N] -- <agent command...>   record a run
+  agent-rewind list                                                   list runs & steps
+  agent-rewind timeline                                               step-by-step tree
+  agent-rewind diff <from> <to>                                       compare two recorded steps
+  agent-rewind plan <step>                                            preview files changed by a rewind
+  agent-rewind show <step>                                            diff of one step
+  agent-rewind <step> [--yes] [--dry-run]                             rewind workspace to a step
+  agent-rewind goto <step> [--yes] [--dry-run]                        same as above
+  agent-rewind fork <step> -- <command...>                            rewind, then run a new command from there
+  agent-rewind ui                                                     interactive timeline picker
+  agent-rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file]
+  agent-rewind import <file.rewind.tar.gz>                            import a bundle
+  agent-rewind init                                                   create .rewind/ in this directory
+  agent-rewind doctor                                                 verify store integrity
+  agent-rewind prune [--dry-run] [--older-than 30d] [--keep-last 1]   delete old runs + unreferenced blobs
+  agent-rewind version
 
 Steps are addressed as:  3            (step 3 of the latest run)
                          r2s3         (step 3 of run 2)
                          <full id>    (e.g. 20260101-120000-ab12cds3, prefixes work)
 
 Run from your project root. Examples:
-  rewind run -- claude
-  rewind run --interval 500ms -- codex "fix the tests"
-  rewind timeline
-  rewind 2
-  rewind fork 2 -- codex "use a different approach"
+  agent-rewind run -- claude
+  agent-rewind run --interval 500ms -- codex "fix the tests"
+  agent-rewind timeline
+  agent-rewind 2
+  agent-rewind fork 2 -- codex "use a different approach"
 `
 
 type env struct {
@@ -81,18 +81,18 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	e, err := newEnv(stdin)
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	cmd, rest := args[0], args[1:]
 	if cmd != "help" && cmd != "-h" && cmd != "--help" && cmd != "version" && cmd != "-v" && cmd != "--version" {
 		e.recovered, err = e.recoverInterruptedRestore()
 		if err != nil {
-			fmt.Fprintf(stderr, "rewind: %v\n", err)
+			fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 			return 2
 		}
 		if e.recovered {
-			fmt.Fprintln(stderr, "[rewind] recovered the workspace to its pre-restore state after an interrupted restore")
+			fmt.Fprintln(stderr, "[agent-rewind] recovered the workspace to its pre-restore state after an interrupted restore")
 		}
 	}
 	switch cmd {
@@ -131,18 +131,18 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "prune":
 		return code(e.cmdPrune(rest, stdout), stderr)
 	default:
-		// Bare step reference: `rewind 3` / `rewind r2s1 --yes`
+		// Bare step reference: `agent-rewind 3` / `agent-rewind r2s1 --yes`
 		if ref, yes, dryRun, ok := parseBareRef(cmd, rest); ok {
 			return e.gotoRef(ref, yes, dryRun, stdin, stdout, stderr)
 		}
-		fmt.Fprintf(stderr, "rewind: unknown command %q\n\n%s", cmd, helpText)
+		fmt.Fprintf(stderr, "agent-rewind: unknown command %q\n\n%s", cmd, helpText)
 		return 2
 	}
 }
 
 func code(err error, stderr io.Writer) int {
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 1
 	}
 	return 0
@@ -166,7 +166,7 @@ func (e env) init(stdout, stderr io.Writer) error {
 			}
 		}
 	}
-	fmt.Fprintf(stdout, "initialized %s\nnext: rewind run -- <your agent command>\n", e.rwDir)
+	fmt.Fprintf(stdout, "initialized %s\nnext: agent-rewind run -- <your agent command>\n", e.rwDir)
 	return nil
 }
 
@@ -296,7 +296,7 @@ func parseBareRef(first string, rest []string) (string, bool, bool, bool) {
 
 func (e env) ensureInit() error {
 	if _, err := os.Stat(e.rwDir); os.IsNotExist(err) {
-		return fmt.Errorf("no .rewind/ here — run `rewind init` (or `rewind run -- ...`, which initializes automatically)")
+		return fmt.Errorf("no .rewind/ here — run `agent-rewind init` (or `agent-rewind run -- ...`, which initializes automatically)")
 	}
 	return nil
 }
@@ -312,18 +312,18 @@ func (e env) cmdRun(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		command = f.rest
 	}
 	if len(command) == 0 {
-		fmt.Fprintln(stderr, "rewind: usage: rewind run -- <cmd...>")
+		fmt.Fprintln(stderr, "agent-rewind: usage: agent-rewind run -- <cmd...>")
 		return 2
 	}
 	if err := e.init(io.Discard, io.Discard); err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	_, exit, err := ExecuteRun(e.root, e.rwDir, e.st, command, RunOptions{
 		Name: f.name, Interval: f.interval, Stdin: stdin, Stdout: stdout, Stderr: stderr,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	return exit
@@ -353,7 +353,7 @@ func (e env) cmdList(stdout io.Writer) error {
 		return err
 	}
 	if len(runs) == 0 {
-		fmt.Fprintln(stdout, "no runs yet — try: rewind run -- <your agent command>")
+		fmt.Fprintln(stdout, "no runs yet — try: agent-rewind run -- <your agent command>")
 		return nil
 	}
 	for i, r := range runs {
@@ -376,7 +376,7 @@ func (e env) cmdTimeline(stdout io.Writer) error {
 		return err
 	}
 	if len(runs) == 0 {
-		fmt.Fprintln(stdout, "no runs yet — try: rewind run -- <your agent command>")
+		fmt.Fprintln(stdout, "no runs yet — try: agent-rewind run -- <your agent command>")
 		return nil
 	}
 	for i, r := range runs {
@@ -404,7 +404,7 @@ func writeFileList(stdout io.Writer, heading string, paths []string) {
 
 func (e env) cmdDiff(args []string, stdout io.Writer) error {
 	if len(args) != 2 {
-		return fmt.Errorf("usage: rewind diff <from-step> <to-step>")
+		return fmt.Errorf("usage: agent-rewind diff <from-step> <to-step>")
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
@@ -433,7 +433,7 @@ func (e env) cmdDiff(args []string, stdout io.Writer) error {
 func (e env) cmdPlan(args []string, stdout io.Writer) error {
 	f := parseFlags(args)
 	if len(f.rest) != 1 {
-		return fmt.Errorf("usage: rewind plan <step>")
+		return fmt.Errorf("usage: agent-rewind plan <step>")
 	}
 	if err := e.ensureInit(); err != nil {
 		return err
@@ -481,7 +481,7 @@ func (e env) makeRewindPlan(target snapshot.Manifest) (snapshot.Manifest, snapsh
 }
 
 func writeRewindPlan(stdout io.Writer, target string, d snapshot.DiffResult, manifest snapshot.Manifest) {
-	fmt.Fprintf(stdout, "rewind plan to %s: %d removed, %d replaced, %d restored\n",
+	fmt.Fprintf(stdout, "agent-rewind plan to %s: %d removed, %d replaced, %d restored\n",
 		target, len(d.Added), len(d.Modified), len(d.Deleted))
 	writeFileList(stdout, "- removed from workspace", d.Added)
 	writeFileList(stdout, "~ replaced with recorded version", d.Modified)
@@ -500,7 +500,7 @@ func writeRewindPlan(stdout io.Writer, target string, d snapshot.DiffResult, man
 func (e env) cmdShow(args []string, stdout io.Writer) error {
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
-		return fmt.Errorf("usage: rewind show <step>")
+		return fmt.Errorf("usage: agent-rewind show <step>")
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
@@ -531,7 +531,7 @@ func (e env) cmdShow(args []string, stdout io.Writer) error {
 func (e env) cmdGoto(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
-		fmt.Fprintln(stderr, "rewind: usage: rewind goto <step> [--yes] [--dry-run]")
+		fmt.Fprintln(stderr, "agent-rewind: usage: agent-rewind goto <step> [--yes] [--dry-run]")
 		return 2
 	}
 	return e.gotoRef(f.rest[0], f.yes, f.dryRun, stdin, stdout, stderr)
@@ -539,23 +539,23 @@ func (e env) cmdGoto(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 
 func (e env) gotoRef(ref string, yes, dryRun bool, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := e.ensureInit(); err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	_, step, err := session.ResolveStep(runs, ref)
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	disp := session.DisplayID(runs, step)
 	current, plan, err := e.makeRewindPlan(step.Manifest)
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	writeRewindPlan(stdout, disp, plan, step.Manifest)
@@ -576,7 +576,7 @@ func (e env) gotoRef(ref string, yes, dryRun bool, stdin io.Reader, stdout, stde
 		}
 	}
 	if err := e.restoreWithBackup(runs, step, ref, &current); err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "rewound workspace to step %s.\n", disp)
@@ -593,6 +593,12 @@ func (e env) gotoRef(ref string, yes, dryRun bool, stdin io.Reader, stdout, stde
 // during the restore itself; the OS advisory lock coordinates cooperating
 // processes only, it is not a freeze on other writers.
 func (e env) restoreWithBackup(runs []session.Run, target session.Step, ref string, expected *snapshot.Manifest) error {
+	return e.restoreWithBackupCheckpoint(runs, target, ref, expected, nil)
+}
+
+// restoreWithBackupCheckpoint is the restore implementation with an optional
+// interruption callback used by child-process regression tests.
+func (e env) restoreWithBackupCheckpoint(runs []session.Run, target session.Step, ref string, expected *snapshot.Manifest, checkpoint func(string)) error {
 	lk, err := acquireLock(e.rwDir)
 	if err != nil {
 		return err
@@ -611,7 +617,7 @@ func (e env) restoreWithBackup(runs []session.Run, target session.Step, ref stri
 	backup := session.Run{
 		ID:        session.NewRunID(),
 		Name:      fmt.Sprintf("auto-backup before rewind to %s", session.DisplayID(runs, target)),
-		Command:   []string{"rewind", "goto", ref},
+		Command:   []string{"agent-rewind", "goto", ref},
 		StartedAt: time.Now(), ParentStep: target.ID(),
 		Steps: []session.Step{{RunID: "", Index: 1, CreatedAt: time.Now(), Manifest: cur}},
 	}
@@ -623,13 +629,24 @@ func (e env) restoreWithBackup(runs []session.Run, target session.Step, ref stri
 	if err := writeRestoreJournal(e.restoreJournalPath(), journal); err != nil {
 		return fmt.Errorf("writing restore recovery journal: %w", err)
 	}
-	if err := snapshot.Restore(e.root, e.st, target.Manifest); err != nil {
+	var restoreErr error
+	if checkpoint == nil {
+		restoreErr = snapshot.Restore(e.root, e.st, target.Manifest)
+	} else {
+		restoreErr = snapshot.RestoreWithCheckpoint(e.root, e.st, target.Manifest, func(stage string) {
+			checkpoint("restore-" + stage)
+		})
+	}
+	if restoreErr != nil {
 		rollbackErr := snapshot.RestoreRecovery(e.root, e.st, cur)
 		if rollbackErr == nil {
 			_ = os.Remove(e.restoreJournalPath())
-			return fmt.Errorf("restore failed; the workspace was returned to its previous state and saved as run %s: %w", backup.ID, err)
+			return fmt.Errorf("restore failed; the workspace was returned to its previous state and saved as run %s: %w", backup.ID, restoreErr)
 		}
-		return fmt.Errorf("restore failed and immediate recovery also failed; run any rewind command to retry recovery (backup run %s): restore: %v; recovery: %w", backup.ID, err, rollbackErr)
+		return fmt.Errorf("restore failed and immediate recovery also failed; run any rewind command to retry recovery (backup run %s): restore: %v; recovery: %w", backup.ID, restoreErr, rollbackErr)
+	}
+	if checkpoint != nil {
+		checkpoint("after-restore-before-journal-removal")
 	}
 	// The journal stays in "applying" until it is removed. If the process is
 	// interrupted before cleanup, the next command rolls back to cur. Avoid
@@ -659,31 +676,31 @@ func (e env) cmdFork(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		}
 	}
 	if ref == "" || len(command) == 0 {
-		fmt.Fprintln(stderr, "rewind: usage: rewind fork <step> -- <command...>")
+		fmt.Fprintln(stderr, "agent-rewind: usage: agent-rewind fork <step> -- <command...>")
 		return 2
 	}
 	if err := e.ensureInit(); err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	_, step, err := session.ResolveStep(runs, ref)
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	current, plan, err := e.makeRewindPlan(step.Manifest)
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	writeRewindPlan(stdout, session.DisplayID(runs, step), plan, step.Manifest)
 	if err := e.restoreWithBackup(runs, step, ref, &current); err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 1
 	}
 	fmt.Fprintf(stdout, "fork: workspace at step %s; starting: %s\n", session.DisplayID(runs, step), strings.Join(command, " "))
@@ -691,7 +708,7 @@ func (e env) cmdFork(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 		ParentStep: step.ID(), Stdin: stdin, Stdout: stdout, Stderr: stderr,
 	})
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	return exit
@@ -795,7 +812,7 @@ func (e env) cmdDoctor(stdout io.Writer) error {
 		}
 	}
 	if len(inv) > 0 {
-		check(true, fmt.Sprintf("store holds %d blob(s), %d unreferenced (see `rewind prune`)", len(inv), unref))
+		check(true, fmt.Sprintf("store holds %d blob(s), %d unreferenced (see `agent-rewind prune`)", len(inv), unref))
 	}
 	if failed {
 		return fmt.Errorf("doctor found problems")

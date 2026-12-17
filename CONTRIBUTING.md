@@ -7,8 +7,12 @@ Thanks for helping build the time machine for coding agents.
 ```sh
 git clone https://github.com/oomerevren-beep/agent-rewind
 cd agent-rewind
-go build -o rewind .          # or: go install .
-go test ./...                 # unit tests + end-to-end scenario
+# Build locally (output name matches platform):
+#   Windows: go build -o agent-rewind.exe .
+#   macOS/Linux: go build -o agent-rewind .
+# Or install globally:
+go install .    # installs as `agent-rewind` (or `agent-rewind.exe` on Windows)
+go test ./...   # unit tests + end-to-end scenario
 ```
 
 Requirements: Go 1.24.2+ (matches `go.mod`; CI runs the latest stable). No other dependencies at

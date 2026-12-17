@@ -14,17 +14,17 @@ import (
 // not a terminal. It drives the same operations as the scriptable commands.
 func (e env) cmdUIPrompt(stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := e.ensureInit(); err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	steps := session.AllSteps(runs)
 	if len(steps) == 0 {
-		fmt.Fprintln(stdout, "no steps recorded yet — try: rewind run -- <your agent command>")
+		fmt.Fprintln(stdout, "no steps recorded yet — try: agent-rewind run -- <your agent command>")
 		return 0
 	}
 	reader := bufio.NewReader(stdin)
@@ -67,7 +67,7 @@ func (e env) cmdUIPrompt(stdin io.Reader, stdout, stderr io.Writer) int {
 				err = e.restoreWithBackup(runs, target, target.ID(), &current)
 			}
 			if err != nil {
-				fmt.Fprintf(stderr, "rewind: %v\n", err)
+				fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 			} else {
 				fmt.Fprintf(stdout, "rewound to %s (previous state auto-saved as a backup run)\n", session.DisplayID(runs, target))
 			}
@@ -93,7 +93,7 @@ func (e env) cmdUIPrompt(stdin io.Reader, stdout, stderr io.Writer) int {
 				err = e.restoreWithBackup(runs, target, target.ID(), &current)
 			}
 			if err != nil {
-				fmt.Fprintf(stderr, "rewind: %v\n", err)
+				fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 				continue
 			}
 			fmt.Fprintf(stdout, "fork: workspace at step %s; starting: %s\n", session.DisplayID(runs, target), cmdline)

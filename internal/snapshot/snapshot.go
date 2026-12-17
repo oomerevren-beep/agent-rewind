@@ -629,7 +629,7 @@ func validateTargetShape(root, relSlash string, current, target Manifest) ([]str
 	return nil, fmt.Errorf("refusing to restore %q: target is a special file", relSlash)
 }
 
-func writeFileAtomic(full string, data []byte, mode os.FileMode, e Entry) error {
+func writeFileAtomic(full string, data []byte, mode os.FileMode, e Entry, checkpoint func(string)) error {
 	tmp, err := os.CreateTemp(filepath.Dir(full), ".rewind-restore-*")
 	if err != nil {
 		return err
@@ -664,6 +664,9 @@ func writeFileAtomic(full string, data []byte, mode os.FileMode, e Entry) error 
 	}
 	if err := tmp.Close(); err != nil {
 		return err
+	}
+	if checkpoint != nil {
+		checkpoint("after-temp-written")
 	}
 	// Keep the sibling temp writable until after the atomic replacement.
 	// If the process dies before replacement, recovery can remove it even
@@ -720,7 +723,13 @@ func ValidateRestoreTarget(m Manifest, patterns []string) error {
 // aborts the restore, and a symlinked target file is unlinked and replaced
 // with a regular file (its former target is never written).
 func Restore(root string, st *store.Store, m Manifest) error {
-	return restore(root, st, m, false)
+	return restore(root, st, m, false, nil)
+}
+
+// RestoreWithCheckpoint is Restore with an optional callback for exercising
+// interruption boundaries in tests. Production callers should use Restore.
+func RestoreWithCheckpoint(root string, st *store.Store, m Manifest, checkpoint func(string)) error {
+	return restore(root, st, m, false, checkpoint)
 }
 
 // RestoreRecovery reinstates a manifest captured before a rewind was
@@ -728,10 +737,16 @@ func Restore(root string, st *store.Store, m Manifest) error {
 // pre-restore workspace even if the interrupted operation already changed
 // the live .gitignore or .rewindignore files.
 func RestoreRecovery(root string, st *store.Store, m Manifest) error {
-	return restore(root, st, m, true)
+	return restore(root, st, m, true, nil)
 }
 
-func restore(root string, st *store.Store, m Manifest, recovery bool) error {
+// RestoreRecoveryWithCheckpoint is RestoreRecovery with the same optional
+// interruption callback used by tests.
+func RestoreRecoveryWithCheckpoint(root string, st *store.Store, m Manifest, checkpoint func(string)) error {
+	return restore(root, st, m, true, checkpoint)
+}
+
+func restore(root string, st *store.Store, m Manifest, recovery bool, checkpoint func(string)) error {
 	if st == nil {
 		return fmt.Errorf("restore requires a content store")
 	}
@@ -804,6 +819,9 @@ func restore(root string, st *store.Store, m Manifest, recovery bool) error {
 	for _, d := range replaceDirs {
 		replacementDirs[filepath.Clean(d)] = true
 	}
+	if checkpoint != nil {
+		checkpoint("after-delete-extras")
+	}
 	// Remove each emptied directory, then keep climbing while parents are
 	// empty too — up to (but never including) the workspace root. Climbing
 	// stops at the first nonempty directory and never enters a preserved or
@@ -831,6 +849,9 @@ func restore(root string, st *store.Store, m Manifest, recovery bool) error {
 			}
 			break // nonempty or otherwise unremovable: stop climbing this chain
 		}
+	}
+	if checkpoint != nil {
+		checkpoint("after-dir-cleanup")
 	}
 	// Write files whose content differs.
 	keys := make([]string, 0, len(m.Files))
@@ -873,7 +894,7 @@ func restore(root string, st *store.Store, m Manifest, recovery bool) error {
 		if mode == 0 {
 			mode = 0o644
 		}
-		if err := writeFileAtomic(full, data, mode, want); err != nil {
+		if err := writeFileAtomic(full, data, mode, want, checkpoint); err != nil {
 			return fmt.Errorf("writing %s: %w", p, err)
 		}
 	}

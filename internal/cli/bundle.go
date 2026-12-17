@@ -132,10 +132,10 @@ func (e env) cmdExport(args []string, stdout io.Writer) error {
 	}
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
-		return fmt.Errorf("usage: rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file.rewind.tar.gz]")
+		return fmt.Errorf("usage: agent-rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file.rewind.tar.gz]")
 	}
 	if len(f.rest) > 1 {
-		return fmt.Errorf("export: unexpected extra operand %q (usage: rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file.rewind.tar.gz])", f.rest[1])
+		return fmt.Errorf("export: unexpected extra operand %q (usage: agent-rewind export <step> [--from <step>] [--step-only] [--no-log] [--redact-command] [--redact-name] [--exclude pattern] [--out file.rewind.tar.gz])", f.rest[1])
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
@@ -417,7 +417,7 @@ func validateStepChangePaths(s session.Step, where string) error {
 func (e env) cmdImport(args []string, stdout io.Writer) error {
 	f := parseFlags(args)
 	if len(f.rest) == 0 {
-		return fmt.Errorf("usage: rewind import <file.rewind.tar.gz>")
+		return fmt.Errorf("usage: agent-rewind import <file.rewind.tar.gz>")
 	}
 	p := f.rest[0]
 	if !filepath.IsAbs(p) {
@@ -654,7 +654,7 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 	fmt.Fprintf(stdout, "imported bundle: run %s, exported step %s (index %d), %d blobs verified\n",
 		meta.Run.ID, meta.Step.ID(), meta.Step.Index, len(blobFiles))
 	if installed {
-		fmt.Fprintf(stdout, "run installed — see it with `rewind list`, jump with `rewind %s --yes`\n", meta.Step.ID())
+		fmt.Fprintf(stdout, "run installed — see it with `agent-rewind list`, jump with `agent-rewind %s --yes`\n", meta.Step.ID())
 	} else {
 		fmt.Fprintf(stdout, "run already present locally; blobs merged into the store\n")
 	}

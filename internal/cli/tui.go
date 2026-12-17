@@ -17,17 +17,17 @@ import (
 // line-based picker otherwise (pipes, scripts, CI).
 func (e env) cmdUI(stdin io.Reader, stdout, stderr io.Writer) int {
 	if err := e.ensureInit(); err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	steps := session.AllSteps(runs)
 	if len(steps) == 0 {
-		fmt.Fprintln(stdout, "no steps recorded yet — try: rewind run -- <your agent command>")
+		fmt.Fprintln(stdout, "no steps recorded yet — try: agent-rewind run -- <your agent command>")
 		return 0
 	}
 	f, isFile := stdin.(*os.File)
@@ -56,7 +56,7 @@ func (e env) execUIAction(a *uiAction, stdin io.Reader, stdout, stderr io.Writer
 	}
 	runs, err := e.loadRuns()
 	if err != nil {
-		fmt.Fprintf(stderr, "rewind: %v\n", err)
+		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 		return 2
 	}
 	disp := session.DisplayID(runs, a.step)
@@ -70,7 +70,7 @@ func (e env) execUIAction(a *uiAction, stdin io.Reader, stdout, stderr io.Writer
 			err = e.restoreWithBackup(runs, a.step, a.step.ID(), &current)
 		}
 		if err != nil {
-			fmt.Fprintf(stderr, "rewind: %v\n", err)
+			fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 			return 1
 		}
 		fmt.Fprintf(stdout, "rewound to %s (previous state auto-saved as a backup run)\n", disp)
@@ -85,7 +85,7 @@ func (e env) execUIAction(a *uiAction, stdin io.Reader, stdout, stderr io.Writer
 			err = e.restoreWithBackup(runs, a.step, a.step.ID(), &current)
 		}
 		if err != nil {
-			fmt.Fprintf(stderr, "rewind: %v\n", err)
+			fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 			return 1
 		}
 		fmt.Fprintf(stdout, "fork: workspace at step %s; starting: %s\n", disp, strings.Join(a.command, " "))
@@ -93,7 +93,7 @@ func (e env) execUIAction(a *uiAction, stdin io.Reader, stdout, stderr io.Writer
 			ParentStep: a.step.ID(), Stdin: stdin, Stdout: stdout, Stderr: stderr,
 		})
 		if err != nil {
-			fmt.Fprintf(stderr, "rewind: %v\n", err)
+			fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
 			return 2
 		}
 		return exit

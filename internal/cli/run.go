@@ -47,7 +47,7 @@ func summarize(d snapshot.DiffResult) string {
 // burst of file changes becomes a timeline step. It returns the child's exit code.
 func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunOptions) (session.Run, int, error) {
 	if len(command) == 0 {
-		return session.Run{}, 2, fmt.Errorf("no command given (usage: rewind run -- <cmd...>)")
+		return session.Run{}, 2, fmt.Errorf("no command given (usage: agent-rewind run -- <cmd...>)")
 	}
 	if opts.Interval <= 0 {
 		opts.Interval = time.Second
@@ -96,7 +96,7 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 	}
 	defer logF.Close()
 
-	fmt.Fprintf(opts.Stderr, "[rewind] run %s: %s (recording to .rewind/runs/%s/)\n",
+	fmt.Fprintf(opts.Stderr, "[agent-rewind] run %s: %s (recording to .rewind/runs/%s/)\n",
 		run.ID, strings.Join(command, " "), run.ID)
 
 	cmd := exec.Command(command[0], command[1:]...)
@@ -129,7 +129,7 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 						})
 						last = cur
 						_ = session.SaveRun(rwDir, run) // persist each step as the run proceeds
-						fmt.Fprintf(opts.Stderr, "[rewind] step %d: %s\n", idx, summarize(d))
+						fmt.Fprintf(opts.Stderr, "[agent-rewind] step %d: %s\n", idx, summarize(d))
 					}
 				}
 				mu.Unlock()
@@ -161,7 +161,7 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 				Added: d.Added, Modified: d.Modified, Deleted: d.Deleted,
 				Manifest: final,
 			})
-			fmt.Fprintf(opts.Stderr, "[rewind] step %d: %s\n", idx, summarize(d))
+			fmt.Fprintf(opts.Stderr, "[agent-rewind] step %d: %s\n", idx, summarize(d))
 		}
 	}
 	mu.Unlock()
@@ -178,7 +178,7 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 	if ferr != nil {
 		return run, exitCode, fmt.Errorf("final snapshot capture failed for run %s; changes after the last successful poll were not recorded: %w", run.ID, ferr)
 	}
-	fmt.Fprintf(opts.Stderr, "[rewind] done: %d step(s), exit %d. Rewind with: rewind %d (baseline) .. rewind %d (final), or `rewind timeline`.\n",
+	fmt.Fprintf(opts.Stderr, "[agent-rewind] done: %d step(s), exit %d. Rewind with: agent-rewind %d (baseline) .. agent-rewind %d (final), or `agent-rewind timeline`.\n",
 		len(run.Steps), exitCode, 1, len(run.Steps))
 	return run, exitCode, nil
 }

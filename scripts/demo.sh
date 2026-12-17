@@ -1,5 +1,6 @@
 #!/usr/bin/env sh
 # Demo: record a fake agent run, inspect the timeline, rewind, fork, export.
+# Builds the binary locally as ./rewind for brevity; `go install` produces `agent-rewind`.
 set -eu
 REPO=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 WORK=$(mktemp -d)
@@ -25,4 +26,4 @@ echo; echo "=== fork from step 2 with a 'different approach' ==="
 echo; echo "=== export the session bundle ==="
 ./rewind export r1s3
 ./rewind doctor
-echo; echo "try: rewind ui"
+echo; echo "try: ./rewind ui"

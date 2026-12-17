@@ -194,7 +194,7 @@ func ResolveStep(runs []Run, ref string) (Run, Step, error) {
 	// Numeric: index within the latest run.
 	if n, err := strconv.Atoi(ref); err == nil {
 		if len(runs) == 0 {
-			return Run{}, Step{}, fmt.Errorf("no runs recorded yet (run `rewind run -- <cmd>` first)")
+			return Run{}, Step{}, fmt.Errorf("no runs recorded yet (run `agent-rewind run -- <cmd>` first)")
 		}
 		latest := runs[len(runs)-1]
 		for _, s := range latest.Steps {
