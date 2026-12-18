@@ -11,7 +11,7 @@
 ## Release policy
 
 - Publish only from version tags `vMAJOR.MINOR.PATCH`; never publish an untagged working tree as a stable release.
-- Release builds use Go 1.24.2, `CGO_ENABLED=0`, `-trimpath`, and explicit `GOOS/GOARCH`. Build outputs currently target Windows amd64, Linux amd64/arm64, and macOS amd64/arm64.
+- Release builds use the Go version from `go.mod` (currently 1.26+), `CGO_ENABLED=0`, `-trimpath`, and explicit `GOOS/GOARCH`. Build outputs currently target Windows amd64, Linux amd64/arm64, and macOS amd64/arm64.
 - Before compiling release artifacts, the release workflow runs `go vet ./...` and `go test ./...`.
 - Each artifact has a SHA-256 sidecar, verified with `sha256sum -c`, and artifacts are GitHub-attested before publication.
 - Rebuilding the same commit with the pinned toolchain and target should yield functionally identical binaries. Byte-for-byte reproducibility should be checked before claiming it; Go build metadata/VCS stamping and runner image changes may influence output and must be accounted for.

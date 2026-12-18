@@ -15,7 +15,7 @@ go install .    # installs as `agent-rewind` (or `agent-rewind.exe` on Windows)
 go test ./...   # unit tests + end-to-end scenario
 ```
 
-Requirements: Go 1.24.2+ (matches `go.mod`; CI runs the latest stable). No other dependencies at
+Requirements: Go 1.26+ (matches `go.mod`; CI runs the latest stable plus a minimum-Go job from `go.mod`). No other dependencies at
 runtime; the binary is self-contained.
 
 ## Workflow
