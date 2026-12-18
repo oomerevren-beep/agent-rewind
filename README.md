@@ -113,6 +113,18 @@ Run from your project root. Try the bundled demo (needs Go):
 
 Bundle format guarantees, supported release artifacts, checksums, and CI branch policy are documented in [RELEASE_AND_COMPATIBILITY.md](RELEASE_AND_COMPATIBILITY.md).
 
+## Honest limitations
+
+- **Polling resolution:** steps are filesystem states captured at `--interval` polls. States that begin and end within one interval are missed, and files changing mid-capture are flagged (recorded from the last read) rather than guaranteed consistent with their neighbours.
+- **No PTY:** the wrapped command's stdout is piped, so interactive agent TUIs render plainly. Scriptable agent modes (`claude -p`, `codex exec`, `aider --message`, …) work best. Native agent hooks are post-FVP roadmap — see [docs/FVP-READINESS.md](docs/FVP-READINESS.md).
+- **Root ignore files only:** `.gitignore`/`.rewindignore` at the workspace root, with negation, `**`, anchoring and directory rules — but not nested `.gitignore` files or the full git edge-case matrix.
+- **Symlinks:** never recorded or restored. A restore through a symlinked parent fails closed; a symlinked target file is replaced by a regular file (its former target is never written).
+- **Recovery scope:** interrupted restores are recovered on the next command (process termination). Power loss / OS crash durability is **not** guaranteed (journal contents are synced, directory metadata is not fully synced).
+- **Startup auto-recovery:** every command except `help`/`version` first recovers an interrupted restore if one is pending, which may modify the workspace before the requested command runs.
+- **Credential scanning is heuristic:** name/dir defaults plus known token shapes at export/doctor; novel formats can slip through. It is not DLP.
+- **No code signing:** releases ship SHA-256 sidecars and Sigstore SLSA provenance attestations instead of Authenticode/notarization. Verify with `gh attestation verify <binary> --repo oomerevren-beep/agent-rewind`.
+- Run from the project root (one workspace per `.rewind/`).
+
 ## Contributing
 
 Issues and PRs welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). Tests: `go test ./...` (unit + a full end-to-end scenario against a fake agent in `testdata/fakeagent`).

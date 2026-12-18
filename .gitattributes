@@ -1,0 +1,5 @@
+# Normalize line endings to LF in the repo on every platform.
+# Without this, Windows checkouts (core.autocrlf) make gofmt -l flag
+# every file even though the committed blobs are LF-clean.
+* text=auto eol=lf
+*.sh text eol=lf

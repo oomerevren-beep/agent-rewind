@@ -181,10 +181,7 @@ func ValidatePreservePatterns(patterns []string) error {
 // rules are used only to preserve paths that were outside that snapshot.
 func ValidateIgnorePatterns(patterns []string) error {
 	for _, raw := range patterns {
-		pattern := raw
-		if strings.HasPrefix(pattern, "!") {
-			pattern = strings.TrimPrefix(pattern, "!")
-		}
+		pattern := strings.TrimPrefix(raw, "!")
 		pattern = strings.TrimPrefix(pattern, "/")
 		escapedLeading := strings.HasPrefix(pattern, `\!`) || strings.HasPrefix(pattern, `\#`)
 		if escapedLeading {
@@ -479,6 +476,9 @@ func writeFileAtomic(full string, data []byte, mode os.FileMode, e Entry, checkp
 	// but before chmod, the journal still lets recovery restore the old mode.
 	if err := replaceFile(tmpPath, full); err != nil {
 		return err
+	}
+	if checkpoint != nil {
+		checkpoint("after-replace-before-chmod")
 	}
 	return os.Chmod(full, mode)
 }
