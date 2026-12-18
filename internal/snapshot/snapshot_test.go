@@ -720,8 +720,8 @@ func TestRestoreRejectsConflictingFileAndChildPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := Manifest{Version: 1, Files: map[string]Entry{
-		"a":     {Hash: h, Size: 6, Mode: 0o644},
-		"a/b":   {Hash: h, Size: 6, Mode: 0o644},
+		"a":        {Hash: h, Size: 6, Mode: 0o644},
+		"a/b":      {Hash: h, Size: 6, Mode: 0o644},
 		"safe.txt": {Hash: h, Size: 6, Mode: 0o644},
 	}}
 	if err := Restore(root, st, m); err == nil {

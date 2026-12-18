@@ -77,4 +77,3 @@ func validateStepChangePaths(s session.Step, where string) error {
 	}
 	return nil
 }
-

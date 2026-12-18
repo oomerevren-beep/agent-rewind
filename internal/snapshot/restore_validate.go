@@ -203,4 +203,3 @@ func validateTargetShape(root, relSlash string, current, target Manifest) ([]str
 	}
 	return nil, fmt.Errorf("refusing to restore %q: target is a special file", relSlash)
 }
-

@@ -181,28 +181,40 @@ func TestImportRejectsDuplicateTarEntries(t *testing.T) {
 func TestImportEnforcesArchiveLimits(t *testing.T) {
 	content := []byte(strings.Repeat("x", 128))
 	cases := []struct {
-		name string
-		get  func() func()
+		name    string
+		get     func() func()
 		entries []zipEntry
 	}{
 		{
 			name: "compressed bytes",
-			get: func() func() { old := maxBundleCompressedBytes; maxBundleCompressedBytes = 1; return func() { maxBundleCompressedBytes = old } },
+			get: func() func() {
+				old := maxBundleCompressedBytes
+				maxBundleCompressedBytes = 1
+				return func() { maxBundleCompressedBytes = old }
+			},
 			entries: []zipEntry{{"rewind-session.json", []byte(`{}`)}},
 		},
 		{
 			name: "per-entry uncompressed bytes",
-			get: func() func() { old := maxBundleEntryBytes; maxBundleEntryBytes = 16; return func() { maxBundleEntryBytes = old } },
+			get: func() func() {
+				old := maxBundleEntryBytes
+				maxBundleEntryBytes = 16
+				return func() { maxBundleEntryBytes = old }
+			},
 			entries: []zipEntry{{"runs/x/run.json", content}},
 		},
 		{
-			name: "entry count",
-			get: func() func() { old := maxBundleEntries; maxBundleEntries = 1; return func() { maxBundleEntries = old } },
+			name:    "entry count",
+			get:     func() func() { old := maxBundleEntries; maxBundleEntries = 1; return func() { maxBundleEntries = old } },
 			entries: []zipEntry{{"runs/x/a", []byte("a")}, {"runs/x/b", []byte("b")}},
 		},
 		{
 			name: "total uncompressed bytes",
-			get: func() func() { old := maxBundleTotalBytes; maxBundleTotalBytes = 32; return func() { maxBundleTotalBytes = old } },
+			get: func() func() {
+				old := maxBundleTotalBytes
+				maxBundleTotalBytes = 32
+				return func() { maxBundleTotalBytes = old }
+			},
 			entries: []zipEntry{{"runs/x/a", content}},
 		},
 	}
