@@ -420,7 +420,7 @@ func (e env) cmdImport(args []string, stdout io.Writer) error {
 		// Bundles produced by export contain regular files only. Reject links,
 		// devices, directories and duplicate names rather than interpreting
 		// attacker-controlled tar metadata or silently overwriting staged data.
-		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+		if hdr.Typeflag != tar.TypeReg { // tar.Reader normalizes legacy TypeRegA to TypeReg
 			return fmt.Errorf("unsupported bundle entry type for %q", hdr.Name)
 		}
 		if _, exists := seenEntries[name]; exists {

@@ -177,7 +177,7 @@ func TestEndToEnd(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("import exit %d:\n%s", code, imp)
 	}
-	m := regexp.MustCompile("rewind (\\S+) --yes").FindStringSubmatch(imp)
+	m := regexp.MustCompile(`rewind (\S+) --yes`).FindStringSubmatch(imp)
 	if m == nil {
 		t.Fatalf("import output should suggest the goto command:\n%s", imp)
 	}

@@ -342,10 +342,8 @@ func TestInterruptedRestoreKillHelper(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	select {
-	case <-time.After(5 * time.Minute):
-		t.Fatal("parent did not kill the interrupted-restore helper within five minutes")
-	}
+	time.Sleep(5 * time.Minute)
+	t.Fatal("parent did not kill the interrupted-restore helper within five minutes")
 }
 
 const (

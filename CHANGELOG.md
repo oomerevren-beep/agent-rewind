@@ -1,0 +1,83 @@
+# Changelog
+
+All notable changes to agent-rewind are documented here.
+Format follows [Keep a Changelog](https://keepachangelog.com/) loosely.
+Bundle format versions and compatibility guarantees are in
+[RELEASE_AND_COMPATIBILITY.md](RELEASE_AND_COMPATIBILITY.md).
+
+## v0.2.0
+
+The FVP (First Viable Product) candidate: the core record → review →
+preview/restore → fork → share flow completed and hardened.
+
+### Added
+
+- `agent-rewind diff <from> <to>` — compare any two recorded steps.
+- `agent-rewind plan <step>` and `goto --dry-run` — restore previews
+  (revive/restore/remove/mode-only + blocked paths) before anything changes.
+- Interrupted-restore recovery: a synced journal (`restore-pending.json`)
+  is written before restore mutations; the next command automatically
+  rolls the workspace back to the pre-restore manifest. Process-kill
+  boundary matrix covers delete-extras, temp-write, replace-before-chmod,
+  both file↔directory directions, dir-cleanup, journal-removal, and
+  interruption-during-recovery.
+- OS advisory workspace lock (`flock` / `LockFileEx`) — released by the
+  kernel on any process exit; no stale-lock deadlock.
+- Staged atomic restore (sibling temp + atomic replace, fsynced journal),
+  with checkpoint hooks used by the boundary tests.
+- Export scoping: `--from/--to` step ranges, `--step-only`, `--no-log`,
+  `--exclude <pattern>` (with preserve-on-restore semantics),
+  `--redact-command`, `--redact-name`, and a scope summary printed before
+  writing. Import validates envelope↔run.json command/name equality,
+  step-manifest consistency, and referenced-blob completeness.
+- Ignore matcher: negation, `**` segments, root anchoring, directory
+  rules; snapshots record the ignore rules active at capture time and
+  restores honor the recorded rules.
+- CI: gofmt gate, staticcheck, govulncheck, minimum-Go job, CodeQL
+  analysis; release workflow pins actions by SHA and produces Sigstore
+  SLSA provenance attestations (SHA-256 sidecars included).
+
+### Changed
+
+- Help text, docs, and prompts now use the binary name `agent-rewind`
+  (release assets were always named `agent-rewind-*`). If you scripted
+  the old `rewind` name, alias or symlink the binary to `rewind`.
+- Every command except `help`/`version` first recovers an interrupted
+  restore if a journal is pending (this may modify the workspace before
+  the requested command runs).
+
+### Fixed
+
+- Import now rejects bundles whose envelope command/name disagrees with
+  `run.json` (previously only ID + non-empty command were checked).
+- TUI escape-from-fork test corrected (value-receiver `Update` result).
+
+### Security
+
+- Restore/import reject protected paths (`.env`, key material, `.git/`,
+  default-excluded directories) even from old or crafted manifests, any
+  backslash-separated path, and paths the user's own ignore rules match.
+- Prune fails closed: any unreadable or inconsistent session metadata
+  (missing `run.json`, ID/directory mismatch, corrupt steps) aborts the
+  prune without deleting anything.
+- Credential-content heuristic warnings at export/doctor time (paths
+  only — matched secrets are never printed).
+
+## v0.1.2 — 2026-12-16
+
+Hardening round 3: backslash path rejection on all platforms, user
+ignore-rule gate at restore/import, broader credential-location
+exclusions (`.aws`, `.ssh`, `.kube`, `.docker`, `credentials`, …),
+name-based + content-pattern credential warnings.
+
+## v0.1.1 — 2026-12-16
+
+Hardening round 2: protected-path rejection in restore, fail-closed
+prune with workspace lock and `--older-than` retention, single-pass
+blob hashing (no hash/copy race), bundle import completeness checks.
+
+## v0.1.0 — 2026-12-16
+
+First release: record agent runs (`run`), timeline/show/list,
+rewind/fork, interactive UI, shareable `.rewind` bundles
+(`export`/`import`), `doctor`, content-addressable store.
