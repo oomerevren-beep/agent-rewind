@@ -119,6 +119,111 @@ func sha256Hex(s string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+func TestImportRejectsNonRegularTarEntry(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	var buf bytes.Buffer
+	gw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gw)
+	if err := tw.WriteHeader(&tar.Header{Name: "runs/evil/link", Typeflag: tar.TypeSymlink, Linkname: "../../outside", Mode: 0o777}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	bundle := filepath.Join(t.TempDir(), "link.tar.gz")
+	if err := os.WriteFile(bundle, buf.Bytes(), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf); code == 0 || !strings.Contains(errBuf.String(), "unsupported bundle entry type") {
+		t.Fatalf("non-regular tar entry must be rejected: code=%d stderr=%s", code, errBuf.String())
+	}
+	if _, err := os.Lstat(filepath.Join(root, "outside")); !os.IsNotExist(err) {
+		t.Fatalf("archive link must not create an outside path: %v", err)
+	}
+}
+
+func TestImportRejectsUnknownBundleFormat(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	bundle := makeBundle(t, []zipEntry{{"rewind-session.json", []byte(`{"format":"rewind-session/99"}`)}})
+	var out, errBuf bytes.Buffer
+	code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf)
+	if code == 0 || !strings.Contains(errBuf.String(), "unsupported bundle format") {
+		t.Fatalf("unknown format must fail closed: code=%d stderr=%s", code, errBuf.String())
+	}
+	if n := countFiles(t, filepath.Join(root, ".rewind", "store")); n != 0 {
+		t.Fatalf("unknown-format bundle committed %d files", n)
+	}
+}
+
+func TestImportRejectsDuplicateTarEntries(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	bundle := makeBundle(t, []zipEntry{
+		{"rewind-session.json", []byte(`{}`)},
+		{"rewind-session.json", []byte(`{"format":"rewind-session/1"}`)},
+	})
+	var out, errBuf bytes.Buffer
+	code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf)
+	if code == 0 || !strings.Contains(errBuf.String(), "duplicate bundle entry") {
+		t.Fatalf("duplicate entries should be rejected, code=%d stderr=%s", code, errBuf.String())
+	}
+	if n := countFiles(t, filepath.Join(root, ".rewind", "store")); n != 0 {
+		t.Fatalf("rejected bundle left store files: %d", n)
+	}
+}
+
+func TestImportEnforcesArchiveLimits(t *testing.T) {
+	content := []byte(strings.Repeat("x", 128))
+	cases := []struct {
+		name string
+		get  func() func()
+		entries []zipEntry
+	}{
+		{
+			name: "compressed bytes",
+			get: func() func() { old := maxBundleCompressedBytes; maxBundleCompressedBytes = 1; return func() { maxBundleCompressedBytes = old } },
+			entries: []zipEntry{{"rewind-session.json", []byte(`{}`)}},
+		},
+		{
+			name: "per-entry uncompressed bytes",
+			get: func() func() { old := maxBundleEntryBytes; maxBundleEntryBytes = 16; return func() { maxBundleEntryBytes = old } },
+			entries: []zipEntry{{"runs/x/run.json", content}},
+		},
+		{
+			name: "entry count",
+			get: func() func() { old := maxBundleEntries; maxBundleEntries = 1; return func() { maxBundleEntries = old } },
+			entries: []zipEntry{{"runs/x/a", []byte("a")}, {"runs/x/b", []byte("b")}},
+		},
+		{
+			name: "total uncompressed bytes",
+			get: func() func() { old := maxBundleTotalBytes; maxBundleTotalBytes = 32; return func() { maxBundleTotalBytes = old } },
+			entries: []zipEntry{{"runs/x/a", content}},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			withRoot(t, root)
+			bundle := makeBundle(t, tc.entries)
+			restore := tc.get()
+			defer restore()
+			var out, errBuf bytes.Buffer
+			if code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf); code == 0 {
+				t.Fatalf("limit should reject bundle: stdout=%s stderr=%s", out.String(), errBuf.String())
+			}
+			if n := countFiles(t, filepath.Join(root, ".rewind", "store")); n != 0 {
+				t.Fatalf("rejected bundle committed %d files", n)
+			}
+		})
+	}
+}
+
 func TestImportRejectsMissingBlob(t *testing.T) {
 	root := t.TempDir()
 	withRoot(t, root)
@@ -149,6 +254,32 @@ func TestImportRejectsMissingBlob(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(root, ".rewind", "runs", "runmiss1")); !os.IsNotExist(err) {
 		t.Fatal("rejected bundle must not install the run")
+	}
+}
+
+func TestImportRejectsTruncatedBlobWithoutSideEffects(t *testing.T) {
+	root := t.TempDir()
+	withRoot(t, root)
+	full := []byte("complete blob payload")
+	hash := sha256Hex(string(full))
+	files := map[string]snapshot.Entry{"file.txt": {Hash: hash, Size: int64(len(full)), Mode: 0o644}}
+	run := session.Run{ID: "runtrunc1", Command: []string{"agent"}, StartedAt: time.Now()}
+	step := session.Step{RunID: run.ID, Index: 1, CreatedAt: time.Now(), Manifest: snapshot.Manifest{Version: 1, Files: files}}
+	bundle := makeBundle(t, []zipEntry{
+		{"rewind-session.json", envelopeFor(t, run, step)},
+		{"runs/" + run.ID + "/run.json", runJSON(t, run.ID, run.Command)},
+		{"runs/" + run.ID + "/steps/0001.json", stepJSON(t, run.ID, 1, files)},
+		{"blobs/" + hash[:2] + "/" + hash, full[:8]},
+	})
+	var out, errBuf bytes.Buffer
+	if code := Run([]string{"import", bundle}, strings.NewReader(""), &out, &errBuf); code == 0 {
+		t.Fatal("truncated/corrupt blob must be rejected")
+	}
+	if n := countFiles(t, filepath.Join(root, ".rewind", "store")); n != 0 {
+		t.Fatalf("rejected bundle committed %d blobs", n)
+	}
+	if _, err := os.Stat(filepath.Join(root, ".rewind", "runs", run.ID)); !os.IsNotExist(err) {
+		t.Fatalf("rejected bundle installed run: %v", err)
 	}
 }
 
