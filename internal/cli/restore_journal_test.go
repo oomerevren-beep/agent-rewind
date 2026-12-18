@@ -371,19 +371,22 @@ func cloneManifest(m snapshot.Manifest) snapshot.Manifest {
 // CLI startup recovers the exact pre-restore tree. It covers the restore path
 // and a second recovery attempt after recovery itself is interrupted.
 func TestInterruptedRestoreMutationBoundaries(t *testing.T) {
-	cases := []string{
-		"restore-after-delete-extras",
-		"restore-after-temp-written",
-		"restore-after-dir-cleanup",
-		"after-restore-before-journal-removal",
-		"recovery-after-delete-extras",
+	cases := []struct{ name, stage string }{
+		{"restore-after-delete-extras", "restore-after-delete-extras"},
+		{"restore-after-temp-written", "restore-after-temp-written"},
+		{"replace-before-chmod", "restore-after-replace-before-chmod"},
+		{"restore-after-dir-cleanup", "restore-after-dir-cleanup"},
+		{"file-to-dir-cleanup", "restore-after-dir-cleanup"},
+		{"after-restore-before-journal-removal", "after-restore-before-journal-removal"},
+		{"recovery-after-delete-extras", "recovery-after-delete-extras"},
 	}
-	for _, stage := range cases {
-		t.Run(stage, func(t *testing.T) { runRestoreBoundaryCase(t, stage) })
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.name, func(t *testing.T) { runRestoreBoundaryCase(t, tc.name, tc.stage) })
 	}
 }
 
-func runRestoreBoundaryCase(t *testing.T, stage string) {
+func runRestoreBoundaryCase(t *testing.T, name, stage string) {
 	t.Helper()
 	root := t.TempDir()
 	marker := filepath.Join(t.TempDir(), "ready")
@@ -397,7 +400,7 @@ func runRestoreBoundaryCase(t *testing.T, stage string) {
 	if err := os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("tracked before"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if stage == "restore-after-dir-cleanup" {
+	if name == "restore-after-dir-cleanup" {
 		dir := filepath.Join(root, "toreplace")
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -406,7 +409,12 @@ func runRestoreBoundaryCase(t *testing.T, stage string) {
 			t.Fatal(err)
 		}
 	}
-	if stage == "restore-after-delete-extras" {
+	if name == "file-to-dir-cleanup" {
+		if err := os.WriteFile(filepath.Join(root, "toreplace"), []byte("file before"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if name == "restore-after-delete-extras" {
 		if err := os.WriteFile(filepath.Join(root, "extra.txt"), []byte("extra"), 0o644); err != nil {
 			t.Fatal(err)
 		}
@@ -433,11 +441,11 @@ func runRestoreBoundaryCase(t *testing.T, stage string) {
 	if _, ok := before.Files["settings.local"]; !ok {
 		t.Fatal("fixture capture omitted settings.local")
 	}
-	if stage == "restore-after-delete-extras" && runtime.GOOS == "windows" && before.Files["readonly-extra.txt"].Mode&0o200 != 0 {
+	if name == "restore-after-delete-extras" && runtime.GOOS == "windows" && before.Files["readonly-extra.txt"].Mode&0o200 != 0 {
 		t.Fatal("Windows read-only extra fixture was captured as writable")
 	}
 
-	if stage == "recovery-after-delete-extras" {
+	if name == "recovery-after-delete-extras" {
 		if err := writeRestoreJournal(e.restoreJournalPath(), restoreJournal{
 			Version: 1, State: "applying", StartedAt: time.Now(), Before: before,
 		}); err != nil {
@@ -461,7 +469,7 @@ func runRestoreBoundaryCase(t *testing.T, stage string) {
 		}
 	} else {
 		targetManifest := cloneManifest(before)
-		switch stage {
+		switch name {
 		case "restore-after-delete-extras":
 			delete(targetManifest.Files, "extra.txt")
 			delete(targetManifest.Files, "readonly-extra.txt")
@@ -473,11 +481,19 @@ func runRestoreBoundaryCase(t *testing.T, stage string) {
 					delete(targetManifest.Files, p)
 				}
 			}
-		case "restore-after-temp-written":
+		case "file-to-dir-cleanup":
+			delete(targetManifest.Files, "toreplace")
+			childContent := []byte("child in new dir")
+			childHash, err := e.st.Put(childContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			targetManifest.Files["toreplace/child.txt"] = snapshot.Entry{Hash: childHash, Size: int64(len(childContent)), Mode: 0o644}
+		case "restore-after-temp-written", "replace-before-chmod":
 		case "after-restore-before-journal-removal":
 			delete(targetManifest.Files, "tracked.txt")
 		default:
-			t.Fatalf("unknown restore stage %q", stage)
+			t.Fatalf("unknown restore boundary case %q", name)
 		}
 		content := []byte("target")
 		hash, err := e.st.Put(content)
@@ -485,11 +501,11 @@ func runRestoreBoundaryCase(t *testing.T, stage string) {
 			t.Fatal(err)
 		}
 		mode := before.Files["settings.local"].Mode
-		if stage == "restore-after-temp-written" {
+		if name == "restore-after-temp-written" || name == "replace-before-chmod" {
 			mode = 0o444
 		}
 		targetManifest.Files["settings.local"] = snapshot.Entry{Hash: hash, Size: int64(len(content)), Mode: mode}
-		if stage == "restore-after-dir-cleanup" {
+		if name == "restore-after-dir-cleanup" {
 			fileContent := []byte("file replaces directory")
 			fileHash, err := e.st.Put(fileContent)
 			if err != nil {
@@ -565,7 +581,7 @@ func runRestoreBoundaryCase(t *testing.T, stage string) {
 	if _, err := os.Lstat(e.restoreJournalPath()); err != nil {
 		t.Fatalf("journal missing at %s checkpoint: %v", stage, err)
 	}
-	checkBoundaryWorkspace(t, root, stage)
+	checkBoundaryWorkspace(t, root, name, stage)
 	if err := cmd.Process.Kill(); err != nil {
 		t.Fatalf("kill helper at %s: %v", stage, err)
 	}
@@ -606,7 +622,7 @@ func runRestoreBoundaryCase(t *testing.T, stage string) {
 	}
 }
 
-func checkBoundaryWorkspace(t *testing.T, root, stage string) {
+func checkBoundaryWorkspace(t *testing.T, root, name, stage string) {
 	t.Helper()
 	read := func(name string) string {
 		b, err := os.ReadFile(filepath.Join(root, name))
@@ -621,7 +637,7 @@ func checkBoundaryWorkspace(t *testing.T, root, stage string) {
 			t.Fatalf("%s should be absent at %s, stat err=%v", name, stage, err)
 		}
 	}
-	switch stage {
+	switch name {
 	case "restore-after-delete-extras":
 		noFile("extra.txt")
 		noFile("readonly-extra.txt")
@@ -647,7 +663,20 @@ func checkBoundaryWorkspace(t *testing.T, root, stage string) {
 		if !found {
 			t.Fatal("expected a fully written sibling restore temp at checkpoint")
 		}
-	case "restore-after-dir-cleanup":
+	case "replace-before-chmod":
+		// Atomic replacement already happened (new content in place) but the
+		// final chmod to the target mode has not run yet.
+		if got := read("settings.local"); got != "target" {
+			t.Fatalf("content should already be replaced at checkpoint: %q", got)
+		}
+		info, err := os.Stat(filepath.Join(root, "settings.local"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if info.Mode().Perm() == 0o444 {
+			t.Fatalf("mode already applied at checkpoint (perm=%o); want pre-chmod state", info.Mode().Perm())
+		}
+	case "restore-after-dir-cleanup", "file-to-dir-cleanup":
 		noFile("toreplace")
 	case "after-restore-before-journal-removal":
 		if got := read("settings.local"); got != "target" {

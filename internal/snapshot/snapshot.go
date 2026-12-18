@@ -480,6 +480,9 @@ func writeFileAtomic(full string, data []byte, mode os.FileMode, e Entry, checkp
 	if err := replaceFile(tmpPath, full); err != nil {
 		return err
 	}
+	if checkpoint != nil {
+		checkpoint("after-replace-before-chmod")
+	}
 	return os.Chmod(full, mode)
 }
 
