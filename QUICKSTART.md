@@ -1,0 +1,81 @@
+# Quickstart: record, inspect, and rewind
+
+This guide takes you from an existing project to a safely reviewed restore. It assumes `agent-rewind` is installed and your coding agent is available on `PATH`.
+
+## 1. Start in your project
+
+```sh
+cd path/to/your-project
+agent-rewind init
+```
+
+This creates `.rewind/` for local session data. If a `.gitignore` file exists, init adds `.rewind/` to it when needed. The tool does not require your project to be a Git repository.
+
+## 2. Record an agent run
+
+```sh
+agent-rewind run -- claude
+```
+
+Or wrap another command, optionally choosing a polling interval and display name:
+
+```sh
+agent-rewind run --interval 500ms --name "auth attempt" -- codex "add authentication"
+```
+
+Use `--` to separate agent-rewind flags from the command and its arguments. The default poll interval is one second. A file change that begins and ends between polls may not appear as a step.
+
+## 3. Review the timeline
+
+```sh
+agent-rewind timeline
+agent-rewind list
+agent-rewind show 2
+agent-rewind diff 1 2
+```
+
+A step can be addressed by its number in the latest run (`2`), by run/step (`r2s3`), or by a displayed ID/prefix. Use `plan` before applying a restore:
+
+```sh
+agent-rewind plan 1
+```
+
+The plan lists paths to remove, replace, and restore. It does not modify files.
+
+## 4. Rewind safely
+
+Interactive restore previews the plan and asks for confirmation:
+
+```sh
+agent-rewind 1
+# or: agent-rewind goto r1s2
+```
+
+Answer `y` to proceed. To skip the prompt in scripts, use `--yes` only after reviewing the target and surrounding automation:
+
+```sh
+agent-rewind 1 --yes
+```
+
+Every actual restore saves the current eligible workspace state as an auto-backup run and writes a recovery journal before changing files. Run any agent-rewind command after an interrupted restore to trigger recovery. For a non-mutating preview, use `agent-rewind 1 --dry-run` or `agent-rewind plan 1`.
+
+## 5. Fork from a step
+
+```sh
+agent-rewind fork 2 -- codex "try a different implementation"
+```
+
+This restores to step 2 (saving the current state as a backup) and starts the new command from that state.
+
+## Optional: interactive picker and sharing
+
+```sh
+agent-rewind ui
+agent-rewind export 2 --no-log --redact-command --redact-name
+agent-rewind import rewind-r1s2.tar.gz
+agent-rewind doctor
+```
+
+On a terminal, `ui` opens the full-screen timeline picker. With piped/non-terminal input it uses a line-based picker; type `q` to quit. Review bundle contents before sharing: session command metadata and logs may contain sensitive information. Use `--no-log`, redaction, and `--exclude` as appropriate.
+
+For full commands, flags, exit statuses, coverage, and security limitations, see [COMMAND_REFERENCE.md](COMMAND_REFERENCE.md) and [README.md](README.md).

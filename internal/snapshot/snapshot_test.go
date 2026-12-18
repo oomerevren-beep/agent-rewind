@@ -711,6 +711,28 @@ func TestCaptureExcludesCredentialLocations(t *testing.T) {
 	}
 }
 
+func TestRestoreRejectsConflictingFileAndChildPaths(t *testing.T) {
+	root := t.TempDir()
+	st := store.New(filepath.Join(root, ".rewind", "store"))
+	write(t, root, "safe.txt", "unchanged")
+	h, err := st.Put([]byte("target"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := Manifest{Version: 1, Files: map[string]Entry{
+		"a":        {Hash: h, Size: 6, Mode: 0o644},
+		"a/b":      {Hash: h, Size: 6, Mode: 0o644},
+		"safe.txt": {Hash: h, Size: 6, Mode: 0o644},
+	}}
+	if err := Restore(root, st, m); err == nil {
+		t.Fatal("manifest describing both a file and its descendant must be rejected")
+	}
+	b, err := os.ReadFile(filepath.Join(root, "safe.txt"))
+	if err != nil || string(b) != "unchanged" {
+		t.Fatalf("invalid manifest must not mutate workspace: data=%q err=%v", b, err)
+	}
+}
+
 func TestRestoreRejectsTraversal(t *testing.T) {
 	root := t.TempDir()
 	st := store.New(filepath.Join(root, ".rewind", "store"))
