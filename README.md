@@ -45,11 +45,13 @@ Observability tools show you API logs and token spend — they can't restore you
 Single static binary, zero runtime dependencies:
 
 ```sh
-# from source (Go 1.24.2+, matching go.mod) — installs as `agent-rewind`
+# from source (Go 1.26+, matching go.mod) — installs as `agent-rewind`
 go install github.com/oomerevren-beep/agent-rewind@latest
 
 # or download a release binary for your platform from GitHub Releases
-# (release artifacts are named `agent-rewind-*`)
+# (release artifacts are named `agent-rewind-*`), or use the verify-then-install scripts:
+#   sh <(curl -fsSL https://raw.githubusercontent.com/oomerevren-beep/agent-rewind/main/scripts/install.sh)   # Linux/macOS
+#   powershell -c "irm https://raw.githubusercontent.com/oomerevren-beep/agent-rewind/main/scripts/install.ps1 | iex"  # Windows
 ```
 
 ## Quickstart

@@ -36,9 +36,16 @@ preview/restore → fork → share flow completed and hardened.
 - CI: gofmt gate, staticcheck, govulncheck, minimum-Go job, CodeQL
   analysis; release workflow pins actions by SHA and produces Sigstore
   SLSA provenance attestations (SHA-256 sidecars included).
+- Install scripts (`scripts/install.sh` / `scripts/install.ps1`) that
+  download a release binary, verify its SHA-256 sidecar (and attestation
+  when `gh` is available), and install it.
 
 ### Changed
 
+- Minimum Go version raised to 1.26 (`golang.org/x/term` v0.49.0 and
+  `golang.org/x/sys` v0.51.0 via Dependabot; `softprops/action-gh-release`
+  updated to v3). Release workflow now runs `go vet` + unit tests before
+  building artifacts.
 - Help text, docs, and prompts now use the binary name `agent-rewind`
   (release assets were always named `agent-rewind-*`). If you scripted
   the old `rewind` name, alias or symlink the binary to `rewind`.
