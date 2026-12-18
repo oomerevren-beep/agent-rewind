@@ -45,9 +45,9 @@ func TestTUIQuitAndCtrlC(t *testing.T) {
 func TestTUIEscapeCancelsForkWithoutAction(t *testing.T) {
 	m, action := sampleTUIModel()
 	m.mode = modeFork
-	_, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
-	if m.mode != modeMenu {
-		t.Fatalf("escape from fork mode returned to mode %d, want menu", m.mode)
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if got := updated.(tuiModel).mode; got != modeMenu {
+		t.Fatalf("escape from fork mode returned to mode %d, want menu", got)
 	}
 	if action.kind != "quit" {
 		t.Fatalf("cancelled fork changed action to %q", action.kind)
