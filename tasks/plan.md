@@ -154,8 +154,10 @@ Not: Bu fazın dışa dönük adımlarını kullanıcı yapar/onaylar (`[KULLANI
   - Durum (19 Ara): gönderime hazır kit `tasks/outreach-kit.md`'de (HN/Reddit/X/Discord
     metinleri + kişisel davet şablonları, demo linkli). GitHub Discussions açıldı ve
     "Show and tell" duyurusu yayınlandı (#12). awesome-codex-cli'ye PR açıldı (#825).
-    HN/Reddit/X gönderimleri tarayıcı giriş duvarında kaldı (oturumda giriş yok —
-    kullanıcı devralacak); kişisel davetler 10-15 kişilik liste bekliyor.
+    19 Ara'da kullanıcının bu iş için açtığı hesapla gönderimler denendi: HN hesabı
+    açıldı ancak gönderim yeni-hesap kısıtlarına takıldı; Reddit reCAPTCHA + Google
+    SSO reddi; X/Gmail Google otomasyon reddine takılıyor; kişisel davetler liste
+    bekliyor (ayrıntı Evidence'da).
 - [x] GitHub Insights takibi başlatılır: view/clone/referans kaynakları plana haftalık yazılır
   (clone sayısı tek başına aktif kullanıcı sayılmaz).
 
@@ -165,6 +167,7 @@ Not: Bu fazın dışa dönük adımlarını kullanıcı yapar/onaylar (`[KULLANI
 girişleriyle HN/Reddit/X gönderimleri, awesome PR #825 takibi, 30 Ara'da awesome-claude-code
 başvurusu (14-gün kuralı dolunca, insan web formu ile). Kapı, bu engeller yazıldığı için
 alternatif koşulla karşılanmış sayılır; deneme hedefi Faz 6 değerlendirmesinde yeniden ölçülür.
+19 Ara'daki hesaplı denemeler de aynı engellerde sonuçlandı (HN olgunlaşma, Reddit/X/Gmail insan oturumu) — Evidence'a işlendi.
 
 ## Faz 4 — 26–28 Aralık: Geri bildirimden ürün çıkar
 
@@ -368,10 +371,19 @@ koşuları; kullanım iddiası → bilinçli olarak zayıf tutuldu (dış refera
   https://github.com/RoggeOhta/awesome-codex-cli/pull/825 (maintainer kararı bekliyor).
   awesome-claude-code başvurusu: listenin ≥14 gün kuralı 30 Ara'da doluyor ve
   başvurular yalnızca insan tarafından web formuyla yapılabiliyor — zamanlandı.
-- Faz 3 / engel kaydı (19 Ara): HN/Reddit/X gönderimleri tarayıcıda giriş olmayan
-  izole oturum nedeniyle yapılamadı (login duvarında duruldu, kimlik bilgisi
-  girilmedi). Kişisel davetler (10–15 kişi) için liste kullanıcıda bekleniyor;
-  şablonlar hazır. Bağımsız deneme sayısı şu an 0 — hedef, gönderimler sonrası ölçülecek.
+- Faz 3 / gönderim denemesi + engel kaydı (19 Ara): Kullanıcının bu iş için açtığı
+  hesap kullanılarak kanallar denendi (kimlik bilgileri hiçbir dosyaya yazılmadı,
+  kalıcı kayda hesap adresi/parola işlenmedi). Sonuçlar: (1) HN: `oomerevren`
+  hesabı açıldı, giriş yapıldı; ancak Show HN yeni hesaplara geçici kısıtlı ve düz
+  link gönderimi de site kısıtıyla reddedildi — hesap zamanla olgunlaşınca
+  gönderilebilir, zorlanmadı. (2) Reddit: kayıt reCAPTCHA duvarında — captcha
+  çözülmedi; Google SSO yolu identifier aşamasında Google otomasyon reddine
+  takıldı. (3) X: e-posta akışı Gmail'den doğrulama kodu okumayı gerektiriyor;
+  Gmail erişimi de aynı Google reddine takılıyor. (4) Discord captcha nedeniyle
+  denenmedi. (5) Kişisel davetler: şablon hazır, 10–15 kişilik liste hâlâ
+  kullanıcıda. Bağımsız deneme sayısı şu an 0 — hedef, kullanıcının kendi
+  oturumuyla yapacağı gönderimler sonrası ölçülecek. Not: amaç hesabının
+  parolası iş sonrası değiştirilmeli ve 2FA açılmalıdır (sohbet kaydında geçtiği için).
 - Faz 3 / Insights başlangıç ölçümü (19 Ara; 14 günlük pencere 18 Ara'ya kadar):
   view 17 (5 unique), clone 397 (121 unique — outreach öncesi dönem; CI/değerlendirme
   trafiği olası, kullanıcı sayılmaz), referrer yalnızca github.com (3). Takip başlatıldı;
@@ -411,7 +423,7 @@ koşuları; kullanım iddiası → bilinçli olarak zayıf tutuldu (dış refera
 - [x] Plan yazıldı (19 Ara 2026) — uygulama kullanıcı onayıyla Faz 1'den başlar.
 - [x] Faz 1 (T1–T5) uygulandı ve v0.2.1 yayınlandı (19 Ara 2026, PR #9).
 - [x] Faz 2 (T6–T8) tamamlandı (19 Ara 2026).
-- [ ] Faz 3 gönderimleri (kullanıcı girişleri + davet listesi bekliyor — `tasks/outreach-kit.md`)
+- [ ] Faz 3 gönderimleri (HN hesabı açıldı, gönderim olgunlaşma/insan oturumu bekler; davet listesi kullanıcıda — `tasks/outreach-kit.md`)
 - [x] Faz 4 (T10–T12) tamamlandı (19 Ara 2026); v0.2.2 yayınlandı.
 - [x] Faz 5 (T13) tamamlandı (19 Ara 2026): SECURITY.md + PVR etkin, kanıt özeti +
   başvuru taslağı planda.
