@@ -36,6 +36,8 @@ Step references: a number addresses the latest run; `r<N>s<M>` addresses a run a
 
 Not every command currently has a fully uniform error taxonomy; preserve observed command-specific statuses and update tests before changing them. User cancellation from the line picker is a successful quit (0); declining an actual CLI restore prompt returns 1.
 
+`fork` restores the workspace before starting the new command. If that command cannot be started, fork exits `2`, reports that the command did not start, and leaves the workspace restored to the fork step; the pre-fork state remains available in the auto-backup run.
+
 ## Safety and restore interaction
 
 `plan`, `preview`, and `--dry-run` are non-mutating. For a real CLI restore, the command prints a plan, asks for `y`/`yes` unless `--yes`/`-y` is given, then saves an auto-backup and writes a recovery journal before applying changes. UI restore/fork previews the plan and then applies without a second confirmation because selection is the explicit interactive action; it also auto-backs up and journals. If application fails, the implementation attempts immediate recovery and reports whether the workspace was restored or later recovery is needed.
@@ -49,7 +51,7 @@ The lock is advisory, not a filesystem freeze. Arbitrary writers can still race.
 | `run`, interval, child exit/output | `internal/cli/run_test.go`, `tests/integration_test.go` | Test `--name`, invalid durations, process interruption, and shell quoting on all OSes. |
 | list/timeline/show/diff | `tests/integration_test.go`, snapshot/session tests | Exercise empty sessions, long paths/logs, invalid refs. |
 | plan/goto/dry-run/confirmation/backup | `internal/cli/plan_test.go`, restore-journal tests, integration test | Verify prompt yes/no/EOF and no mutation for dry-run. |
-| fork/UI | integration UI prompt and quoted fork; `internal/cli/tui_test.go` for small sizes, quit/Ctrl+C, Escape | Full-screen terminal rendering/resize on Windows, macOS, Linux. |
+| fork/UI | integration UI prompt and quoted fork; fork whose command cannot start (unit + integration); `internal/cli/tui_test.go` for small sizes, quit/Ctrl+C, Escape | Full-screen terminal rendering/resize on Windows, macOS, Linux. |
 | bundle export/import flags | `internal/cli/bundle_test.go` plus integration round-trip | Verify every option combination before release. |
 | prune/doctor | `internal/cli/prune_test.go`, integration test | Validate unusual retention durations and corrupt-store output. |
 | help/version/init/demo/release | implementation/workflows; init and doctor in integration | Help/version snapshots, demo scripts, and published release artifacts need manual checks. |

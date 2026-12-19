@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -232,5 +233,42 @@ func TestExecuteRunWarnsAndMarksIncompleteOnPollSaveFailure(t *testing.T) {
 	last := runs[0].Steps[len(runs[0].Steps)-1]
 	if _, ok := last.Manifest.Files["c.txt"]; !ok {
 		t.Fatalf("post-recovery change must be recorded in the final manifest, got files %v", last.Manifest.Files)
+	}
+}
+
+// A command that cannot even be started (e.g. no such executable) must be
+// reported as a launch failure, not disguised as a completed run with
+// exit 1. The run record still persists (baseline step, exit 127) so the
+// attempt stays visible in the timeline.
+func TestExecuteRunCommandThatCannotStart(t *testing.T) {
+	root := t.TempDir()
+	rw := filepath.Join(root, ".rewind")
+	if err := os.MkdirAll(rw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("before"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	st := store.New(filepath.Join(rw, "store"))
+
+	var out, errBuf bytes.Buffer
+	_, exitCode, err := ExecuteRun(root, rw, st,
+		[]string{"agent-rewind-no-such-command-xyz-123"},
+		RunOptions{Stdout: &out, Stderr: &errBuf})
+	if err == nil || !errors.Is(err, errLaunchFailed) {
+		t.Fatalf("launch failure must surface as errLaunchFailed, got err=%v exit=%d\nstderr:\n%s", err, exitCode, errBuf.String())
+	}
+	if exitCode != 127 {
+		t.Fatalf("exit code = %d, want 127 for a command that could not start", exitCode)
+	}
+	if got, _ := os.ReadFile(filepath.Join(root, "a.txt")); string(got) != "before" {
+		t.Fatalf("workspace must be untouched, a.txt = %q", got)
+	}
+	runs, lerr := session.LoadRuns(rw)
+	if lerr != nil {
+		t.Fatal(lerr)
+	}
+	if len(runs) != 1 || runs[0].ExitCode != 127 || len(runs[0].Steps) != 1 {
+		t.Fatalf("failed launch must still record its baseline run, got %+v", runs)
 	}
 }

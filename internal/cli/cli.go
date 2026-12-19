@@ -3,6 +3,7 @@ package cli
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,7 +20,7 @@ import (
 
 var version = "dev"
 
-const helpText = `agent-rewind — time machine for coding agents
+const helpText = `agent-rewind — local checkpoints for coding agents
 
 Usage:
   agent-rewind run [--interval 1s] [--name N] -- <agent command...>   record a run
@@ -709,6 +710,9 @@ func (e env) cmdFork(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 	})
 	if err != nil {
 		fmt.Fprintf(stderr, "agent-rewind: %v\n", err)
+		if errors.Is(err, errLaunchFailed) {
+			fmt.Fprintf(stderr, "fork: workspace remains restored to step %s; the new command did not start. Your pre-fork workspace is preserved in the auto-backup run (see `agent-rewind timeline`).\n", session.DisplayID(runs, step))
+		}
 		return 2
 	}
 	return exit
