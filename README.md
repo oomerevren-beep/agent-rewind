@@ -6,13 +6,15 @@
 
 **Your coding agent just ran for 15 minutes and broke the project at step 8. Rewind to step 7 — and fork from there with a different model.**
 
-`agent-rewind` records the workspace state after every burst of file changes (polled at `--interval`) plus the terminal output of an autonomous coding agent run, locally, and lets you:
+`agent-rewind` polls the workspace at `--interval` and records the state after every burst of file changes it observes, plus the terminal output of an autonomous coding agent run, locally, and lets you:
 
 - **rewind** the workspace to any recorded step with one command,
 - **fork** from that step and continue with a different model or prompt,
 - **share** a whole session as one small `.tar.gz` bundle (attach it to a PR to show exactly how an agent broke — or fixed — something).
 
 It is agent-agnostic: wrap `claude`, `codex`, `aider`, a shell script, anything.
+
+Honest limits: polling is not filesystem watching — a change that begins and ends entirely between two polls may not appear as a step, and in very large trees a capture can take longer than the requested interval (see [PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md)). If recording hits an error mid-run (for example a disk write failure), the run warns on stderr and is marked incomplete instead of passing silently.
 
 ```text
 $ agent-rewind run --interval 500ms -- claude "add auth"
@@ -38,7 +40,7 @@ Observability tools show you API logs and token spend — they can't restore you
 - `git reset --hard` throws away the good steps too, or
 - you hand-clean 12 changed files and guess what happened.
 
-`agent-rewind` sits *under* the agent, at the filesystem level: every burst of file changes becomes a restorable step — no commits, no agent cooperation, no cloud.
+`agent-rewind` sits *under* the agent, at the filesystem level: every burst of file changes it observes becomes a restorable step — no commits, no agent cooperation, no cloud.
 
 ## Install
 

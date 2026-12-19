@@ -2,6 +2,8 @@
 
 Status: review performed on 2026-12-17. This document records the assessment, priorities, and verification criteria for follow-up work. It is not a claim that all future milestones have been implemented.
 
+> **Current-status note (2026-12-19):** historical record. Several items below are since done (verified baseline: `go test ./...` / `go vet ./...` green on Go 1.26.4, CI/CodeQL/release green, v0.2.0 shipped). The live plan, priorities, and evidence log are in [`tasks/plan.md`](tasks/plan.md); measured performance numbers are in [`PERFORMANCE_BASELINE.md`](PERFORMANCE_BASELINE.md).
+
 ## Executive assessment
 
 `agent-rewind` is a local Go CLI that captures periodic workspace snapshots around arbitrary commands, stores file bytes in a SHA-256 content-addressed store, and supports inspecting, restoring, forking, sharing, and pruning recorded sessions. The repository already has meaningful safety features: advisory workspace locking, restore planning and preflight, auto-backups, an interrupted-restore journal, path validation, sensitive-path exclusions, staged bundle import, and cross-platform CI intent.

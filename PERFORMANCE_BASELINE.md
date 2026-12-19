@@ -1,26 +1,36 @@
 # Snapshot performance baseline protocol
 
-Date: 2026-12-17. No numeric baseline is claimed yet: the current workspace has no Go toolchain, so benchmarks could not be executed. This file defines repeatable representative profiles and a place to record actual measurements rather than inventing numbers.
+Date: 2026-12-19. A numeric baseline was measured on 2026-12-19 (table below; Go 1.26.4). This file defines repeatable representative profiles and records actual measurements rather than inventing numbers. Earlier single-run figures quoted in reviews are superseded by the ≥3-run medians below.
 
 ## Run commands
 
-Use a clean machine, Go version matching `go.mod` (Go 1.24.2+), local SSD, and no competing I/O. Run each command at least three times; retain raw output and record OS/CPU/filesystem/Go version.
+Use a clean machine, Go version matching `go.mod` (Go 1.26.0+), local SSD, and no competing I/O. Run each command at least three times; retain raw output and record OS/CPU/filesystem/Go version.
 
 ```sh
 go test ./internal/snapshot -run '^$' -bench '^BenchmarkCaptureProfiles$' -benchmem -count=3 | tee benchmark.txt
-go test ./internal/snapshot -run '^$' -bench '^BenchmarkCapture$' -benchmem -count=3 | tee -a benchmark.txt
 ```
+
+(`BenchmarkCaptureProfiles` is the only capture benchmark in the package; an earlier revision of this protocol also listed a `BenchmarkCapture` command that matches nothing.)
 
 `BenchmarkCaptureProfiles` seeds the content-addressed store before timing. It reports `ns/op`, `B/op`, `allocs/op`, throughput (`MB/s`), final store bytes, and store growth per timed capture. Profiles: 1000 x 4 KiB files, 10 x 1 MiB files, 100 x 64 KiB files, and 256 x 256 KiB (64 MiB) files. They model metadata-heavy, large-file, mixed, and larger steady-state polling workloads. This is snapshot capture latency, not the full `run` command's scheduler/ticker latency. The CLI interval is a requested polling cadence; actual cadence can be longer than capture duration.
 
 ## Baseline results
 
-| Profile | ns/op | MB/s | B/op | allocs/op | store bytes | store growth B/op | Machine / Go |
-|---|---:|---:|---:|---:|---:|---:|---|
-| 1000 x 4 KiB | pending | pending | pending | pending | pending | pending | pending |
-| 10 x 1 MiB | pending | pending | pending | pending | pending | pending | pending |
-| 100 x 64 KiB | pending | pending | pending | pending | pending | pending | pending |
-| 256 x 256 KiB | pending | pending | pending | pending | pending | pending | pending |
+Measured 2026-12-19, `-count=3`, values are medians of the three runs (ns/op ranges in parentheses). Machine: Windows (NT 10.0.26300) amd64, 12th Gen Intel Core i5-12450HX, Go 1.26.4, local disk on a shared developer machine — not a dedicated benchmark runner.
+
+| Profile | ns/op (median, range) | MB/s | B/op | allocs/op | store bytes | store growth B/op | Machine / Go |
+|---|---|---:|---:|---:|---:|---:|---|
+| 1000 x 4 KiB | 2.93 s (2.38–3.30 s) | 1.40 | 38,273,992 | 45,761 | 4,096,000 | 0 | Win/amd64 i5-12450HX, Go 1.26.4 |
+| 10 x 1 MiB | 95.3 ms (59.0–304 ms) | 110.03 | 396,026 | 584 | 10,485,760 | 0 | same |
+| 100 x 64 KiB | 858 ms (667 ms–4.08 s) | 7.64 | 3,871,826 | 4,764 | 6,553,600 | 0 | same |
+| 256 x 256 KiB | 1.65 s (1.20–2.44 s) | 40.72 | 9,848,936 | 11,826 | 67,108,864 | 0 | same |
+
+Baseline run notes (2026-12-19):
+
+- Run-to-run spread on this shared host is large (e.g. mixed profile 0.67–4.08 s). Treat these medians as an order-of-magnitude baseline; reproduce on a quiet host before gating regressions on wall-clock. Raw output of this run was retained with the working notes (`agent-rewind-benchmark-20261219.txt`); re-running the command above reproduces the protocol.
+- The many-small median capture (~2.9 s) exceeds the default 1 s poll interval: with many-file trees the effective cadence is capture-bound, and `--interval` is a requested minimum cadence, not a guaranteed one.
+- Allocation profile is dominated by per-file overhead on many-small trees (~38 MB/op and ~45.8k allocs/op for 4 MiB of file data). This is consistent with the per-file temporary write in `PutFile` before deduplication, but these benchmarks measure wall time + allocations only; a CPU vs disk-I/O split has not been measured yet, so no optimization is claimed from this alone.
+- Store growth is 0 B/op in every profile: re-capturing an unchanged, already-seeded tree adds nothing to the content-addressed store.
 
 ## Regression comparison
 
@@ -31,7 +41,7 @@ No optimization is proposed by this baseline. Current `PutFile` streams through 
 ## Error-path coverage and limits
 
 - **Concurrent file mutation:** `TestCaptureRejectsFileChangedDuringHash` deterministically changes a file after hashing and expects capture failure. `TestPutFileHashMatchesStoredBytesUnderConcurrentEdit` stress-checks that returned hashes correspond to stored bytes.
-- **Store unavailable / write failure:** `TestExecuteRunSurfacesFinalSnapshotFailure` sabotages the store during a child process and asserts final capture errors are surfaced. This simulates a write-path failure but not an actual disk-full filesystem.
+- **Store unavailable / write failure:** `TestExecuteRunSurfacesFinalSnapshotFailure` sabotages the store during a child process and asserts final capture errors are surfaced. `TestExecuteRunWarnsAndMarksIncompleteOnPollCaptureFailure` and `TestExecuteRunWarnsAndMarksIncompleteOnPollSaveFailure` sabotage the store / run record mid-run and assert visible stderr warnings, recovery reporting, continuation of recording, and the persisted `Incomplete` flag on the run. These simulate write-path failures but not an actual disk-full filesystem.
 - **Disk full:** no deterministic cross-platform disk-full test exists. Filling the host disk is unsafe and unreliable. A future change should introduce a narrow injectable filesystem/writer seam in the store and test short-write/ENOSPC propagation without affecting production paths.
 - **Permission errors:** root/admin test runners can bypass chmod-based denial, and Windows ACL setup differs. Existing error paths propagate filesystem failures, but deterministic permission-denial coverage remains a platform-specific follow-up (use an unprivileged CI user or an injectable open/write seam).
 - **Cancellation:** `ExecuteRun` currently waits for the wrapped child using `exec.Command`; it has no context/cancellation API of its own. OS signal/child termination behavior needs an explicit product contract before a cancellation test can be specified. Do not claim graceful cancellation support.
