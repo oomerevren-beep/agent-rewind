@@ -32,7 +32,11 @@ type Run struct {
 	FinishedAt time.Time `json:"finished_at,omitempty"`
 	ExitCode   int       `json:"exit_code"`
 	ParentStep string    `json:"parent_step,omitempty"` // set when forked from a step
-	Steps      []Step    `json:"-"`                     // stored in separate files
+	// Incomplete marks runs where recording gaps occurred (failed poll-tick
+	// captures or step saves). Affected steps may be merged or missing
+	// detail; the flag keeps that visible in the persisted record.
+	Incomplete bool   `json:"incomplete,omitempty"`
+	Steps      []Step `json:"-"` // stored in separate files
 }
 
 // Step is one recorded point in a run's timeline.
