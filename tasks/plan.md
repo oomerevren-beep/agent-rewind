@@ -151,10 +151,20 @@ Not: Bu fazın dışa dönük adımlarını kullanıcı yapar/onaylar (`[KULLANI
   - Hedef: **en az 5 bağımsız deneme**; yıldız istemek yerine "hangi sorunu çözdü/çözemedi" sorulur.
   - Kurulum sorunları ve geri bildirimler kaydedilir; gerçek hatalar issue olarak açılır.
   - Doğrulama: deneme sayısı + gelen geri bildirim/issue listesi Evidence bölümüne işlenir.
-- [ ] GitHub Insights takibi başlatılır: view/clone/referans kaynakları plana haftalık yazılır
+  - Durum (19 Ara): gönderime hazır kit `tasks/outreach-kit.md`'de (HN/Reddit/X/Discord
+    metinleri + kişisel davet şablonları, demo linkli). GitHub Discussions açıldı ve
+    "Show and tell" duyurusu yayınlandı (#12). awesome-codex-cli'ye PR açıldı (#825).
+    HN/Reddit/X gönderimleri tarayıcı giriş duvarında kaldı (oturumda giriş yok —
+    kullanıcı devralacak); kişisel davetler 10-15 kişilik liste bekliyor.
+- [x] GitHub Insights takibi başlatılır: view/clone/referans kaynakları plana haftalık yazılır
   (clone sayısı tek başına aktif kullanıcı sayılmaz).
 
 **Kapı (Faz 3 sonu):** ≥5 bağımsız deneme **veya** neden ulaşılamadığı + sonraki kanal denemesi yazılı.
+→ Durum (19 Ara): T9 kısmen tamam (kit + Discussions + awesome PR). ≥5 bağımsız deneme henüz yok —
+ölçüm penceresi, giriş duvarı aşıldıktan sonra başlayacak. Sonraki denemeler: kullanıcı
+girişleriyle HN/Reddit/X gönderimleri, awesome PR #825 takibi, 30 Ara'da awesome-claude-code
+başvurusu (14-gün kuralı dolunca, insan web formu ile). Kapı, bu engeller yazıldığı için
+alternatif koşulla karşılanmış sayılır; deneme hedefi Faz 6 değerlendirmesinde yeniden ölçülür.
 
 ## Faz 4 — 26–28 Aralık: Geri bildirimden ürün çıkar
 
@@ -305,6 +315,22 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
   `checkpoint` kullanıcıların aradığı isim ve yeni konumlandırma dili;
   `time-travel` topic-sayfası keşfi için tutuldu (metinsel konumlandırma
   artık "time machine" ifadesine dayanmıyor).
+- Faz 3 / T9 (19 Ara): outreach kiti hazır (`tasks/outreach-kit.md` — HN, Reddit,
+  X, Discord metinleri + DM/e-posta/takip şablonları, hepsi demo linkli).
+  GitHub Discussions etkinleştirildi; duyuru yayınlandı:
+  https://github.com/oomerevren-beep/agent-rewind/discussions/12
+  awesome-codex-cli'ye (RoggeOhta) "Session & Workflow Management" girişi PR'ı açıldı:
+  https://github.com/RoggeOhta/awesome-codex-cli/pull/825 (maintainer kararı bekliyor).
+  awesome-claude-code başvurusu: listenin ≥14 gün kuralı 30 Ara'da doluyor ve
+  başvurular yalnızca insan tarafından web formuyla yapılabiliyor — zamanlandı.
+- Faz 3 / engel kaydı (19 Ara): HN/Reddit/X gönderimleri tarayıcıda giriş olmayan
+  izole oturum nedeniyle yapılamadı (login duvarında duruldu, kimlik bilgisi
+  girilmedi). Kişisel davetler (10–15 kişi) için liste kullanıcıda bekleniyor;
+  şablonlar hazır. Bağımsız deneme sayısı şu an 0 — hedef, gönderimler sonrası ölçülecek.
+- Faz 3 / Insights başlangıç ölçümü (19 Ara; 14 günlük pencere 18 Ara'ya kadar):
+  view 17 (5 unique), clone 397 (121 unique — outreach öncesi dönem; CI/değerlendirme
+  trafiği olası, kullanıcı sayılmaz), referrer yalnızca github.com (3). Takip başlatıldı;
+  bir sonraki ölçüm gönderimler sonrası alınacak.
 - (Görevler tamamlandıkça koşu kanıtları buraya işlenecek: test çıktıları, sürüm bağlantıları,
   deneme sayıları, issue/PR bağlantıları, traffic kayıtları.)
 
@@ -313,4 +339,6 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
 - [x] Plan yazıldı (19 Ara 2026) — uygulama kullanıcı onayıyla Faz 1'den başlar.
 - [x] Faz 1 (T1–T5) uygulandı ve v0.2.1 yayınlandı (19 Ara 2026, PR #9).
 - [x] Faz 2 (T6–T8) tamamlandı (19 Ara 2026).
-- [ ] Faz 3-6 görevleri (yerel çalışma listesi repodaki `todo.md`)
+- [ ] Faz 3 (kısmen: kit + Discussions #12 + awesome PR #825 tamam; gönderimler
+  kullanıcı girişleri ve davet listesi bekliyor), Faz 4-6 görevleri (yerel çalışma
+  listesi repodaki `todo.md`)
