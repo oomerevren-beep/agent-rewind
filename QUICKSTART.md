@@ -71,9 +71,9 @@ This restores the workspace to step 2 of run r1 (saving the current state as a b
 
 ## Verified agent examples
 
-`agent-rewind` wraps any CLI command. The two forms below were verified end-to-end (recorded step-by-step, exit 0) on 2026-12-19, in a scratch project containing a buggy `calc.py` (`add` returning `a - b`). Prefer these script/headless modes for wrapping: a wrapped child's stdout is piped, which limits full-screen agent UIs.
+`agent-rewind` wraps any CLI command. The two forms below were verified end-to-end (recorded step-by-step, exit 0) on 2026-12-19, in a scratch project containing a buggy `calc.py` (`add` returning `a - b`). Prefer these script/headless modes for wrapping: a wrapped child's stdout is piped, which limits full-screen agent UIs. See the [real-agent verification guide](docs/AGENT-TRIALS.md) for a repeatable edit, preview and restore exercise, including the Claude Code login limitation.
 
-Codex (headless). `--approve-for-me` matters here: Codex's default `codex exec` sandbox is read-only, so without an approval route the agent cannot edit files in a non-interactive run.
+Codex (headless). `--approve-for-me` routes approval requests through automatic review with workspace-write access. A Windows run without that route returned exit 0 without editing the file. Check the timeline and file contents after the run.
 
 ```sh
 agent-rewind run --interval 500ms -- codex exec --skip-git-repo-check --approve-for-me "Fix calc.py so that add(a, b) returns a + b. Edit the file."

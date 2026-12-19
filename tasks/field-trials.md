@@ -57,6 +57,19 @@ These are maintenance priorities, not external bug reports.
 - [ToolIndex #310](https://github.com/OpenRootdev/toolindex/issues/310) received
   a request for a listing PR. Review the contribution requirements before
   proceeding; no listing or independent trial is confirmed.
+- [Codex discussion #9618](https://github.com/openai/codex/discussions/9618#discussioncomment-20545611)
+  received a maintainer comment inviting interested developers to try the
+  guided restore exercise. No trial response is confirmed yet.
+- [Issue #22](https://github.com/oomerevren-beep/agent-rewind/issues/22) records
+  a Windows Codex approval failure observed in a maintainer trial. The updated
+  guide explains the verified workaround and how to check the recorded edit.
+
+## Agent verification
+
+The [real-agent guide](../docs/AGENT-TRIALS.md) includes a reproducible local
+exercise. Codex CLI 0.177.1 on Windows recorded `~calc.py` at `r1s2` and restored
+the baseline. Claude Code 2.1.353 returned `Not logged in`; its edit and restore
+remain unverified. These are maintainer tests and do not count as external trials.
 
 ## Application evidence
 
