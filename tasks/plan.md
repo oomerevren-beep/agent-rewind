@@ -196,7 +196,7 @@ ilk geri bildirimler geldikçe T10 sayacı Faz 5/6'da ölçülür. Faz 4 kapıs�
 
 Çıktı: Başvuruya hazır, kanıta dayalı kanıt paketi.
 
-- [ ] **T13 Kanıt paketi + güvenlik bildirim yöntemi**
+- [x] **T13 Kanıt paketi + güvenlik bildirim yöntemi**
   - Issue/PR geçmişi, sürüm geçmişi ve test sonuçları özetlenir (bu planın Evidence bölümü).
   - Gerçek kullanım örnekleri için **izinli** referanslar toplanır (kullanıcı onayı şart).
   - Güvenlik bildirim yöntemi eklenir (ör. `SECURITY.md` + GitHub private vulnerability reporting).
@@ -206,6 +206,9 @@ ilk geri bildirimler geldikçe T10 sayacı Faz 5/6'da ölçülür. Faz 4 kapıs�
   - Doğrulama: taslak bu planda saklanır, her iddia Evidence'daki bir kayda dayanır.
 
 **Kapı (Faz 5 sonu):** Kanıt paketi gözden geçirildi; güvenlik bildirimi yolu yayında.
+→ Durum (19 Ara): `SECURITY.md` yayında + Private Vulnerability Reporting etkin
+(doğrulandı: `enabled: true`). Kanıt özeti + başvuru anlatımı taslağı aşağıda
+("Bakım kanıt özeti" ve "Başvuru anlatımı taslağı" bölümleri). Faz 5 kapısı kapandı.
 
 ## Faz 6 — 31 Aralık–1 Ocak: Başvuru değerlendirmesi
 
@@ -268,6 +271,43 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
 2. Demo kayıt aracı biçimi: GIF mi, asciinema mı? (T6 içinde seçilir.)
 3. Güvenlik bildirimi kanalı: GitHub private reporting yeterli mi, e-posta da eklenecek mi? (T13)
 4. Faz 4 sürüm numarası: Faz 1 v0.2.1 sonrası yeterince değişiklik birikirse v0.3.0 mı? (T12'de karar)
+
+## Bakım kanıt özeti (19 Ara 2026 itibarıyla — Faz 5 / T13)
+
+| Kalem | Değer | Kaynak |
+|---|---|---|
+| Sürümler | v0.1.0, v0.1.1, v0.1.2 (16 Ara), v0.2.0 (18 Ara), v0.2.1, v0.2.2 (19 Ara) — 6 release | GitHub Releases |
+| Merge edilmiş PR'lar | 13 (#1–#18 aralığı; #1 FVP, #2/#4 Dependabot, #5 arena, #6–#18 Faz 1–4 çalışmaları) | GitHub PR listesi |
+| Toplam commit | 52 | `git rev-list --count HEAD` |
+| Testler | 95 test fonksiyonu / 14 test dosyası | kaynak taraması |
+| CI (main, son 8 koşu) | tamamı success (CI + CodeQL; 3 OS test, lint, min-Go) | GitHub Actions |
+| Issue'lar | Açık 3 (#14 completions, #15 PTY spike, #16 Windows yetki testi — hepsi bakımcı tarafından açıldı); dış issue 0 | GitHub Issues |
+| Discussions | #12 "Show and tell" duyurusu yayında, yorum 0 | GitHub Discussions |
+| Awesome liste | awesome-codex-cli PR #825 açık (yorum/review 0); awesome-claude-code 30 Ara'da uygun | upstream PR |
+| Traffic (14 gün, 18 Ara'ya kadar) | view 17 (5 unique), clone 397 (121 unique — outreach öncesi, CI/değerlendirme trafiği olası), referrer yalnızca github.com | GitHub Insights |
+| Yıldız/fork | 1 / 0 | GitHub |
+| Güvenlik bildirimi | `SECURITY.md` + Private Vulnerability Reporting etkin (`enabled: true`) | repo kökü + API doğrulaması |
+
+Dış kullanıcı referansı: **henüz yok** (izinli alınmış kullanıcı alıntısı bulunmuyor;
+Discussion/issue üzerinden ilk referanslar geldikçe buraya izinleriyle eklenecek).
+
+## Başvuru anlatımı taslağı (Bölüm 9 — Faz 6 girdisi, bakımcı gözden geçirmeli)
+
+> I am the founder and sole maintainer of [agent-rewind](https://github.com/oomerevren-beep/agent-rewind), an MIT-licensed local CLI for checkpointing and recovering coding-agent runs, created in December 2026.
+>
+> **Problem:** coding agents routinely modify many files and can break a working tree partway through a long run. Git only helps if the agent committed — and agents usually don't commit mid-run — so the practical fallback today is manual cleanup, or losing the good steps along with the bad.
+>
+> **Contribution:** agent-rewind wraps any CLI agent command, snapshots the workspace as it changes into a local content-addressed store, and lets the developer preview a restore plan, rewind to any recorded step, or fork from there with a different command. No Git commits required; nothing leaves the machine. Sessions can be exported as small bundles showing exactly how an agent broke (or fixed) something. Verified end-to-end with Codex (`codex exec`) and OpenCode (`opencode run`) — see QUICKSTART's "Verified agent examples" and the demo on the README.
+>
+> **Maintenance:** in its first week the project reached v0.2.2 across 6 releases and 13 merged PRs, with CI on three operating systems (tests, lint, minimum-Go check, CodeQL), checksum- and attestation-signed release artifacts, and 95 test functions covering restore journals, traversal/symlink boundaries, bundle validation, and failure paths. I triage issues, review PRs, cut releases, and document the polling limits and security model honestly, including a measured performance baseline.
+>
+> **Usage:** adoption is early, and I won't overstate it: the project launched 2026-12-16; community channels (GitHub Discussions, awesome-list submissions, outreach) started 2026-12-19. *[Maintainer: insert first external user reports or quotes here as they arrive, with permission.]*
+>
+> **Use of Codex in my own workflow:** *[Maintainer to confirm/adjust: e.g. I use Codex and other coding agents daily to build and maintain this project — including verifying agent-rewind itself by wrapping live `codex exec` runs — and agent-written changes go through the same tests and CI as human ones.]*
+
+Kanıt eşlemesi: rol + sürümler/PR'lar → "Bakım kanıt özeti" tablosu; doğrulanmış
+ajanlar → T7 Evidence satırı; bakım faaliyetleri → PR #1–#18 + release workflow
+koşuları; kullanım iddiası → bilinçli olarak zayıf tutuldu (dış referans yok).
 
 ## Evidence
 
@@ -355,6 +395,14 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
   doğrulanabilir işler: #14 shell completions (good first issue + enhancement),
   #15 PTY araştırma spike'ı (question + help wanted, uygulama taahhüdü yok),
   #16 Windows yetki-reddi capture testi (good first issue).
+- T13 (19 Ara): `SECURITY.md` eklendi (desteklenen sürüm = son release; bildirim
+  yalnızca Private Vulnerability Reporting üzerinden; solo bakımcı için best-effort
+  yanıt dili). PVR API ile etkinleştirildi ve doğrulandı (`enabled: true`);
+  ilk denemede yanlış endpoint (`vulnerability-reporting`) 404 verdi, doğrusu
+  `private-vulnerability-reporting` — PUT 204 + GET `{"enabled":true}`.
+  Bakım kanıt özeti + başvuru anlatımı taslağı yukarıdaki bölümlere işlendi;
+  her iddia Evidence/PR/release kayıtlarına dayanıyor, dış kullanıcı referansı
+  henüz olmadığı açıkça yazılı.
 - (Görevler tamamlandıkça koşu kanıtları buraya işlenecek: test çıktıları, sürüm bağlantıları,
   deneme sayıları, issue/PR bağlantıları, traffic kayıtları.)
 
@@ -365,4 +413,6 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
 - [x] Faz 2 (T6–T8) tamamlandı (19 Ara 2026).
 - [ ] Faz 3 gönderimleri (kullanıcı girişleri + davet listesi bekliyor — `tasks/outreach-kit.md`)
 - [x] Faz 4 (T10–T12) tamamlandı (19 Ara 2026); v0.2.2 yayınlandı.
-- [ ] Faz 5-6 görevleri (yerel çalışma listesi repodaki `todo.md`)
+- [x] Faz 5 (T13) tamamlandı (19 Ara 2026): SECURITY.md + PVR etkin, kanıt özeti +
+  başvuru taslağı planda.
+- [ ] Faz 6 görevleri (yerel çalışma listesi repodaki `todo.md`)
