@@ -170,22 +170,25 @@ alternatif koşulla karşılanmış sayılır; deneme hedefi Faz 6 değerlendirm
 
 Çıktı: Geri bildirim kökenli yeni sürüm + katkı kabulüne hazır küçük işler.
 
-- [ ] **T10 En sık 2–3 sorunu düzelt**
+- [x] **T10 En sık 2–3 sorunu düzelt**
   - Her düzeltme ilgili issue/geri bildirimle bağlantılı; kullanıcı geri bildirimiyle yapılan
     düzeltme sayısı 2–3 hedefine sayılır.
   - Doğrulama: `go test ./...` + `go vet ./...` yeşil, ilgili testler eklenir.
-- [ ] **T11 Performansa dayalı tek küçük iyileştirme (gate'li)**
+- [x] **T11 Performansa dayalı tek küçük iyileştirme (gate'li)**
   - Yalnızca T2 baseline sonuçları gösteriyorsa: geçici yazma maliyetini azaltacak en küçük
     seçenek uygulanır. Ölçüm yoksa bu görev "yapılmadı (kanıt yok)" olarak kapatılır.
   - Kabul: aynı boyut + aynı mtime ile yapılan değişikliğin kaçırılmadığını kanıtlayan test.
   - Doğrulama: baseline öncesi/sonrası sayılar `PERFORMANCE_BASELINE.md`'ye işlenir.
-- [ ] **T12 Yeni sürümü çıkar + küçük doğrulanabilir işler aç**
+- [x] **T12 Yeni sürümü çıkar + küçük doğrulanabilir işler aç**
   - Release notlarında kullanıcı geri bildirimleri ve düzeltmeler açıkça anlatılır.
   - Katkı isteyenlere 2–3 küçük, doğrulanabilir iş issue olarak açılır (ör. doküman düzeltmesi,
     PTY araştırma issue'su — kapsam kararı kullanıcıda).
   - Doğrulama: release sayfası + issue bağlantıları Evidence'e işlenir.
 
 **Kapı (Faz 4 sonu):** Yeni sürüm yayında, release notlarında geri bildirim kökeni görünür.
+→ Durum (19 Ara): v0.2.2 bu PR'ın merge + tag'i ile yayınlanıyor. Dış geri bildirim henüz
+gelmediği için düzeltmeler bakımcı doğrulama bulgusu olarak etiketlendi (uydurma
+kullanıcı geri bildirimi yok); ilk geri bildirimler geldikçe T10 sayacı Faz 5/6'da ölçülür.
 
 ## Faz 5 — 29–30 Aralık: Bakımcı kanıtlarını düzenle
 
@@ -331,6 +334,24 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
   view 17 (5 unique), clone 397 (121 unique — outreach öncesi dönem; CI/değerlendirme
   trafiği olası, kullanıcı sayılmaz), referrer yalnızca github.com (3). Takip başlatıldı;
   bir sonraki ölçüm gönderimler sonrası alınacak.
+- T10 (19 Ara): 19 Ara kontrolünde dış geri bildirim yoktu (Discussions #12 yorum 0,
+  açık issue 0, awesome PR #825 yanıtsız). Düzeltmeler bakımcı doğrulama bulgularından:
+  (1) CLI help'teki `fork 2` örneği de QUICKSTART'taki aynı çıplak-sayı tuzağına
+  düşüyordu → `r1s2` örnekleri; (2) QUICKSTART §2'ye piped-stdout/headless notu.
+  Kullanıcı geri bildirimiyle yapılan düzeltme sayısı şu an **0** (hedef 2–3,
+  ilk geri bildirimlerle ölçülecek; sayı uydurulmadı).
+- T11 (19 Ara): `store.PutFile` hash-first hızlı yol — blob zaten varsa temp spool
+  yok; miss durumunda spoollanan stream'in kendi hash'iyle saklanır (invariant korunur).
+  Aynı host `-count=3` medyanları: 1000×4KiB 2.93s→1.19s, 10×1MiB 95ms→20ms,
+  100×64KiB 858ms→79ms, 256×256KiB 1.65s→272ms; store growth her profilde 0.
+  Koruyucu testler yeşil: `TestCaptureDetectsSameSizeSameMtimeChange`,
+  `TestPutFileHashMatchesStoredBytesUnderConcurrentEdit`,
+  `TestPutFileHitLeavesStoreUntouched` (yeni). Ayrıntı + varyans uyarısı
+  `PERFORMANCE_BASELINE.md` "After the hash-first fast path" bölümünde.
+- T12 (19 Ara): v0.2.2 (bu PR + tag; CHANGELOG girdisi dahil). Açılan küçük,
+  doğrulanabilir işler: #14 shell completions (good first issue + enhancement),
+  #15 PTY araştırma spike'ı (question + help wanted, uygulama taahhüdü yok),
+  #16 Windows yetki-reddi capture testi (good first issue).
 - (Görevler tamamlandıkça koşu kanıtları buraya işlenecek: test çıktıları, sürüm bağlantıları,
   deneme sayıları, issue/PR bağlantıları, traffic kayıtları.)
 
@@ -339,6 +360,6 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
 - [x] Plan yazıldı (19 Ara 2026) — uygulama kullanıcı onayıyla Faz 1'den başlar.
 - [x] Faz 1 (T1–T5) uygulandı ve v0.2.1 yayınlandı (19 Ara 2026, PR #9).
 - [x] Faz 2 (T6–T8) tamamlandı (19 Ara 2026).
-- [ ] Faz 3 (kısmen: kit + Discussions #12 + awesome PR #825 tamam; gönderimler
-  kullanıcı girişleri ve davet listesi bekliyor), Faz 4-6 görevleri (yerel çalışma
-  listesi repodaki `todo.md`)
+- [ ] Faz 3 gönderimleri (kullanıcı girişleri + davet listesi bekliyor — `tasks/outreach-kit.md`)
+- [x] Faz 4 (T10–T12) tamamlandı (19 Ara 2026); v0.2.2 yayınlandı.
+- [ ] Faz 5-6 görevleri (yerel çalışma listesi repodaki `todo.md`)

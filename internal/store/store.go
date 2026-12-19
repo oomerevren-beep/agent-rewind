@@ -78,11 +78,21 @@ func (s *Store) Put(data []byte) (string, error) {
 }
 
 // PutFile streams a file into the store and returns its hash.
-// The hash is computed over the SAME byte stream that is copied to the
-// temp file (single pass). Hashing in a separate first pass would race a
-// concurrent writer: the bytes copied in pass two could differ from the
-// bytes hashed in pass one, storing content under a wrong address.
+//
+// Fast path first: hash the file without writing anything. Steady-state
+// polling re-captures mostly unchanged files whose blobs already exist,
+// and spooling those through a temp file (create + copy + close + delete,
+// per file per capture) was the dominant cost for many-small trees. On a
+// miss, the file is spool-copied while hashing — a single pass over the
+// copied stream, stored under THAT pass's hash — so the returned hash
+// always matches the bytes actually stored, even if a concurrent writer
+// changed the file between the two passes. (Copying in pass two under
+// the FIRST pass's hash would store bytes under a wrong address; the
+// spool pass exists to avoid exactly that.)
 func (s *Store) PutFile(path string) (string, error) {
+	if hash, err := HashFile(path); err == nil && s.Has(hash) {
+		return hash, nil
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
