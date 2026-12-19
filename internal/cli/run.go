@@ -79,6 +79,8 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 	run := session.Run{
 		ID: session.NewRunID(), Name: opts.Name, Command: command,
 		StartedAt: time.Now(), ParentStep: opts.ParentStep,
+		// Until the final save succeeds, a process exit can leave gaps.
+		Incomplete: true,
 	}
 
 	// Baseline step 1: tree state before the command runs.

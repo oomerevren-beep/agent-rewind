@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -12,6 +13,96 @@ import (
 	"github.com/oomerevren-beep/agent-rewind/internal/session"
 	"github.com/oomerevren-beep/agent-rewind/internal/store"
 )
+
+// These helpers allow the test to terminate only its own recorder process.
+func TestInterruptedRecorderHelper(t *testing.T) {
+	root := os.Getenv("REWIND_TEST_INTERRUPT_ROOT")
+	if root == "" {
+		t.Skip("helper process only")
+	}
+	rw := filepath.Join(root, ".rewind")
+	_, _, err := ExecuteRun(root, rw, store.New(filepath.Join(rw, "store")),
+		[]string{os.Args[0], "-test.run", "^TestInterruptedChildHelper$"}, RunOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInterruptedChildHelper(t *testing.T) {
+	root := os.Getenv("REWIND_TEST_INTERRUPT_ROOT")
+	if root == "" {
+		t.Skip("helper process only")
+	}
+	dir := filepath.Join(root, ".rewind")
+	if err := os.WriteFile(filepath.Join(dir, "ready"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(20 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, err := os.Stat(filepath.Join(dir, "release")); err == nil {
+			_ = os.WriteFile(filepath.Join(dir, "done"), nil, 0o600)
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for test release")
+}
+
+func TestRecorderKilledLeavesRunIncomplete(t *testing.T) {
+	root := t.TempDir()
+	rw := filepath.Join(root, ".rewind")
+	if err := os.MkdirAll(rw, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("REWIND_TEST_INTERRUPT_ROOT", root)
+	cmd := exec.Command(os.Args[0], "-test.run", "^TestInterruptedRecorderHelper$")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = os.WriteFile(filepath.Join(rw, "release"), nil, 0o600)
+	}()
+	waitFor := func(name string) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, err := os.Stat(filepath.Join(rw, name)); err == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", name)
+	}
+	waitFor("ready") // The baseline has been saved and the child has started.
+	if err := cmd.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = cmd.Wait()
+	if err := os.WriteFile(filepath.Join(rw, "release"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("done")
+	runs, err := session.LoadRuns(rw)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("load interrupted run: runs=%d err=%v", len(runs), err)
+	}
+	if !runs[0].Incomplete || !runs[0].FinishedAt.IsZero() {
+		t.Fatalf("interrupted run must remain incomplete and unfinished: %+v", runs[0])
+	}
+	e := env{root: root, rwDir: rw}
+	for name, render := range map[string]func(*bytes.Buffer) error{
+		"list":     func(b *bytes.Buffer) error { return e.cmdList(b) },
+		"timeline": func(b *bytes.Buffer) error { return e.cmdTimeline(b) },
+		"show":     func(b *bytes.Buffer) error { return e.cmdShow([]string{"r1s1"}, b) },
+	} {
+		var out bytes.Buffer
+		if err := render(&out); err != nil || !strings.Contains(out.String(), "recording incomplete") {
+			t.Errorf("%s should show incomplete recording: %v\n%s", name, err, out.String())
+		}
+	}
+}
 
 // TestRunHelperProcess is the child-process half of
 // TestExecuteRunSurfacesFinalSnapshotFailure: when REWIND_TEST_SABOTAGE_STORE

@@ -9,6 +9,31 @@ import (
 	"github.com/oomerevren-beep/agent-rewind/internal/snapshot"
 )
 
+func TestFailedStepSaveDoesNotPublishCompletion(t *testing.T) {
+	rw := filepath.Join(t.TempDir(), ".rewind")
+	run := Run{ID: "test", Incomplete: true, Steps: []Step{{RunID: "test", Index: 1}}}
+	if err := SaveRun(rw, run); err != nil {
+		t.Fatal(err)
+	}
+	// Block the next step's destination with a directory.
+	if err := os.Mkdir(filepath.Join(runDir(rw, run.ID), "steps", "0002.json"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run.Steps = append(run.Steps, Step{RunID: run.ID, Index: 2})
+	run.Incomplete = false
+	run.FinishedAt = time.Now()
+	if err := SaveRun(rw, run); err == nil {
+		t.Fatal("expected step save to fail")
+	}
+	runs, err := LoadRuns(rw)
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("load previous run: runs=%d err=%v", len(runs), err)
+	}
+	if !runs[0].Incomplete || !runs[0].FinishedAt.IsZero() {
+		t.Fatalf("failed save published completion: %+v", runs[0])
+	}
+}
+
 func TestSaveLoadAndResolve(t *testing.T) {
 	root := t.TempDir()
 	rw := filepath.Join(root, ".rewind")

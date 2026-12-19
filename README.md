@@ -34,7 +34,7 @@ agent: tests failing, trying a quick hack…
 
 $ agent-rewind 1            # back to before the agent touched anything
 $ agent-rewind timeline     # step-by-step tree of every run
-$ agent-rewind fork 2 -- codex "implement auth properly, no hacks"
+$ agent-rewind fork r1s2 -- codex "implement auth properly, no hacks"
 ```
 
 ## The problem
@@ -60,6 +60,24 @@ go install github.com/oomerevren-beep/agent-rewind@latest
 #   powershell -c "irm https://raw.githubusercontent.com/oomerevren-beep/agent-rewind/main/scripts/install.ps1 | iex"  # Windows
 ```
 
+## Try a local demo
+
+From a clone of this repository, run the demo below with Go 1.26+ installed.
+It builds the tool and a fake agent in a temporary workspace. No agent account
+or API key is needed.
+
+```sh
+./scripts/demo.sh
+```
+
+On Windows PowerShell, use `powershell -File scripts/demo.ps1` instead.
+The demo records changes, rewinds, forks, and exports a session. It prints the
+temporary workspace path so you can inspect the files afterward.
+For manual use, pick a step address from `agent-rewind timeline` and preview
+it with `agent-rewind plan r1s2` (replace `r1s2` with your step address).
+`list`, `timeline`, and `show` flag unfinished or incomplete recordings.
+A run remains marked incomplete until its final save succeeds.
+
 ## Quickstart
 
 The step-by-step beginner workflow has moved to [QUICKSTART.md](QUICKSTART.md): initialize, record a run, inspect the timeline, preview a rewind, and safely restore or fork.
@@ -84,7 +102,7 @@ your code ──► agent process ──► files change on disk
 
 - **Content-addressable store:** identical file contents are stored once, whatever the step count. No git required, no commits, nothing leaves your machine.
 - **Manifests, not diffs:** each step stores the full path→hash map and the ignore rules active when it was captured, so restoring any step is exact (added files removed, deleted files revived) while files ignored at that point stay untouched.
-- **Polling steps:** step granularity is `--interval` (default `1s`); each poll re-hashes file contents by streaming — deliberately no size+mtime cache, because a same-size edit whose mtime was preserved must not be missed. Unchanged contents are deduped in the store, so the repeated cost is hashing (single-pass: the hash covers the exact bytes stored), not storage. Benchmarks cover a 100-file x 4 KiB tree and a 256-file x 256 KiB (64 MiB) tree (`go test ./internal/snapshot/ -run '^$' -bench Capture`); the large-workspace benchmark seeds the content store before timing, so it measures steady-state polling — note `PutFile` still spools each file to a temporary file before the dedup check (read + temporary write + hash per poll); only repeat permanent blob storage is avoided. Treat results as hardware-dependent. States that begin and end entirely between two polls are not captured — lower `--interval` when that matters.
+- **Polling steps:** each poll streams and hashes file contents. Size and mtime alone cannot detect every edit. `PutFile` skips temporary writes for blobs already in the store; for new content it copies and hashes the same byte stream before storing it. Capture time can exceed `--interval`, especially for trees with many files. See [PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md) for measured profiles and `go test ./internal/snapshot -run '^$' -bench '^BenchmarkCaptureProfiles$' -benchmem -count=3`. Changes that begin and end between polls can be missed.
 - **Workspace lock:** runs, restores, imports and prune hold `.rewind/lock`, so a prune can't delete blobs an in-flight run hasn't manifested yet, and two recorders can't interleave one workspace. The lock is an OS advisory lock (`flock`/`LockFileEx`) on that persistent file: the kernel releases it when the holder exits — even when killed — so a leftover lock file never blocks the next command. It coordinates only lock-cooperating processes (arbitrary editors can ignore it), so stale-plan detection is a point-in-time check under the lock, not a freeze on other writers.
 - **Bundles:** `export` packs a run or a selected step range — manifests, referenced blobs and (unless `--no-log` is set) the terminal log — into one `.tar.gz` (format `rewind-session/1`). `--step-only` exports just the chosen snapshot; repeated `--exclude` patterns omit paths from every included snapshot and mark matching local files to be preserved during restore; `--redact-command` and `--redact-name` replace those metadata fields with placeholders. It warns when sensitive-looking paths or known credential shapes appear in file contents, terminal output, the command, or the run name. Warnings name locations only; matched secret text is never printed. This scan is a heuristic, not full secret detection. `import` treats bundles as untrusted: compressed/uncompressed size and entry-count limits apply, everything is staged and fully validated (envelope, manifest paths, blob hashes) before anything reaches the store.
 

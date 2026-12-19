@@ -83,18 +83,16 @@ func writeJSONAtomic(path string, v any) error {
 	return os.Rename(tmp, path)
 }
 
-// SaveRun persists a run and all its steps.
+// SaveRun persists steps before publishing the run metadata. A failed step
+// write must not mark an unfinished recording as complete.
 func SaveRun(rwDir string, r Run) error {
-	if err := writeJSONAtomic(filepath.Join(runDir(rwDir, r.ID), "run.json"), r); err != nil {
-		return err
-	}
 	for _, s := range r.Steps {
 		p := filepath.Join(runDir(rwDir, r.ID), "steps", fmt.Sprintf("%04d.json", s.Index))
 		if err := writeJSONAtomic(p, s); err != nil {
 			return err
 		}
 	}
-	return nil
+	return writeJSONAtomic(filepath.Join(runDir(rwDir, r.ID), "run.json"), r)
 }
 
 // LoadRuns reads every run under rwDir/runs, sorted by start time.

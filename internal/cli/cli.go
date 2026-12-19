@@ -364,6 +364,9 @@ func (e env) cmdList(stdout io.Writer) error {
 		}
 		fmt.Fprintf(stdout, "r%d  %s  %s  steps=%d exit=%d  %s\n",
 			i+1, r.ID, r.StartedAt.Format("2006-01-02 15:04:05"), len(r.Steps), r.ExitCode, cmd)
+		if r.Incomplete {
+			fmt.Fprintln(stdout, "    recording incomplete or still running")
+		}
 		if r.ParentStep != "" {
 			fmt.Fprintf(stdout, "    forked from %s\n", r.ParentStep)
 		}
@@ -382,6 +385,9 @@ func (e env) cmdTimeline(stdout io.Writer) error {
 	}
 	for i, r := range runs {
 		fmt.Fprintf(stdout, "\nrun r%d — %s  (%s)\n", i+1, strings.Join(r.Command, " "), r.StartedAt.Format("15:04:05"))
+		if r.Incomplete {
+			fmt.Fprintln(stdout, "  recording incomplete or still running")
+		}
 		if r.ParentStep != "" {
 			fmt.Fprintf(stdout, "  forked from step %s\n", r.ParentStep)
 		}
@@ -513,6 +519,9 @@ func (e env) cmdShow(args []string, stdout io.Writer) error {
 	}
 	fmt.Fprintf(stdout, "step %s (run %s, index %d, %s)\n", session.DisplayID(runs, step), run.ID, step.Index, step.CreatedAt.Format("2006-01-02 15:04:05"))
 	fmt.Fprintf(stdout, "command: %s\n", strings.Join(run.Command, " "))
+	if run.Incomplete {
+		fmt.Fprintln(stdout, "recording incomplete or still running")
+	}
 	fmt.Fprintf(stdout, "changes from previous step: %s\n", stepLine(step))
 	fmt.Fprintf(stdout, "files tracked at this step: %d\n", len(step.Manifest.Files))
 	// tail of the captured log
