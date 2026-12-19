@@ -206,3 +206,54 @@ func TestEndToEnd(t *testing.T) {
 		t.Fatalf("child exit code should propagate as 3, got %d:\n%s", code, out)
 	}
 }
+
+// Fork restores the workspace before starting the new command. When that
+// command cannot even start, fork must say so plainly, exit 2, and leave
+// the workspace at the fork step — with the pre-fork state preserved in
+// the auto-backup run.
+func TestForkWithUnstartableCommandLeavesWorkspaceAtForkStep(t *testing.T) {
+	if testing.Short() {
+		t.Skip("short mode")
+	}
+	repoRoot, err := filepath.Abs("..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rewindBin := build(t, repoRoot, ".", "rewind.exe")
+	fakeBin := build(t, repoRoot, "./testdata/fakeagent", "fakeagent.exe")
+
+	proj := t.TempDir()
+	writeFile(t, proj, "main.txt", "original main\n")
+	writeFile(t, proj, "todelete.txt", "precious\n")
+	r := runner{t: t, bin: rewindBin, proj: proj}
+	r.must("init")
+	if out, code := r.run("run", "--interval", "100ms", "--", fakeBin); code != 0 {
+		t.Fatalf("run exit %d:\n%s", code, out)
+	}
+	// Diverge the workspace after the run: if fork restores first, this
+	// state must be gone afterwards (and preserved as the auto-backup).
+	writeFile(t, proj, "main.txt", "post-run mess\n")
+
+	out, code := r.run("fork", "r1s2", "--", "agent-rewind-no-such-command-xyz-123")
+	if code != 2 {
+		t.Fatalf("fork with unstartable command: exit %d, want 2:\n%s", code, out)
+	}
+	for _, want := range []string{"could not be started", "did not start", "r1s2"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("fork output missing %q:\n%s", want, out)
+		}
+	}
+	// Workspace sits exactly at r1s2: step1.txt created, main.txt original,
+	// later agent damage absent, deleted file revived.
+	assertFile(t, proj, "main.txt", "original main\n")
+	assertFile(t, proj, "step1.txt", "created by agent step 1\n")
+	assertFile(t, proj, "todelete.txt", "precious\n")
+	assertAbsent(t, proj, "wrong.txt")
+	assertAbsent(t, proj, "step2.txt")
+	// Timeline now shows the original run, the auto-backup of the pre-fork
+	// state, and the fork attempt's own recorded run.
+	tl := r.must("timeline")
+	if n := len(regexp.MustCompile(`(?m)^run r\d+`).FindAllString(tl, -1)); n < 3 {
+		t.Fatalf("want original + auto-backup + fork attempt runs (>=3), timeline:\n%s", tl)
+	}
+}

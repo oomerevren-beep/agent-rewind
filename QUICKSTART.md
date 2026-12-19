@@ -69,6 +69,28 @@ agent-rewind fork r1s2 -- codex "try a different implementation"
 
 This restores the workspace to step 2 of run r1 (saving the current state as a backup) and starts the new command from that state. Note what fork does and does not carry over: the **file state** is restored and a **new agent command** is started; the agent's conversation history is not restored — resuming the same conversation depends on the agent integration.
 
+## Verified agent examples
+
+`agent-rewind` wraps any CLI command. The two forms below were verified end-to-end (recorded step-by-step, exit 0) on 2026-12-19, in a scratch project containing a buggy `calc.py` (`add` returning `a - b`). Prefer these script/headless modes for wrapping: a wrapped child's stdout is piped, which limits full-screen agent UIs.
+
+Codex (headless). `--approve-for-me` matters here: Codex's default `codex exec` sandbox is read-only, so without an approval route the agent cannot edit files in a non-interactive run.
+
+```sh
+agent-rewind run --interval 500ms -- codex exec --skip-git-repo-check --approve-for-me "Fix calc.py so that add(a, b) returns a + b. Edit the file."
+```
+
+Verified result: `step 2: ~calc.py` recorded, `add(2, 3)` returns `5` afterwards.
+
+OpenCode (headless). `--auto` auto-approves permissions that are not explicitly denied; a headless run cannot answer interactive permission prompts.
+
+```sh
+agent-rewind run --interval 500ms -- opencode run --auto "Fix calc.py so that add(a, b) returns a + b. Edit the file."
+```
+
+Verified result: `step 2: ~calc.py` recorded, `add(2, 3)` returns `5` afterwards.
+
+For either run, `agent-rewind timeline` shows the recorded steps and `agent-rewind plan <step>` previews a restore before you apply it.
+
 ## Optional: interactive picker and sharing
 
 ```sh

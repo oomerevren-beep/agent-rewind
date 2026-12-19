@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -41,6 +42,11 @@ func summarize(d snapshot.DiffResult) string {
 	}
 	return strings.TrimSpace(part("+", d.Added) + part("~", d.Modified) + part("-", d.Deleted))
 }
+
+// errLaunchFailed marks commands that could not be started at all (as
+// opposed to starting and exiting non-zero). Callers such as fork use it
+// to tell the user the command never ran and what state the workspace is in.
+var errLaunchFailed = errors.New("command could not be started")
 
 // ExecuteRun wraps a command: it snapshots a baseline, streams output to the
 // terminal and to .rewind/runs/<id>/output.log, and polls the tree so every
@@ -177,11 +183,16 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 	wg.Wait()
 
 	exitCode := 0
+	var startErr error
 	if runErr != nil {
 		if ee, ok := runErr.(*exec.ExitError); ok {
 			exitCode = ee.ExitCode()
 		} else {
-			exitCode = 1
+			// The child never started (e.g. executable not found). That is
+			// a launch failure, not a completed run: record exit 127 and
+			// surface it as an error below instead of disguising it as 1.
+			startErr = runErr
+			exitCode = 127
 		}
 	}
 
@@ -215,6 +226,9 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 	// above is still saved, marked incomplete). Poll-tick failures warn at
 	// the first failure of an episode, report recovery, and likewise mark
 	// the run incomplete — never swallowed.
+	if startErr != nil {
+		return run, exitCode, fmt.Errorf("%w: %s: %v", errLaunchFailed, strings.Join(command, " "), startErr)
+	}
 	if ferr != nil {
 		return run, exitCode, fmt.Errorf("final snapshot capture failed for run %s; changes after the last successful poll were not recorded: %w", run.ID, ferr)
 	}
