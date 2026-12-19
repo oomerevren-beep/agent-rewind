@@ -48,8 +48,8 @@ Run from your project root. Examples:
   agent-rewind run -- claude
   agent-rewind run --interval 500ms -- codex "fix the tests"
   agent-rewind timeline
-  agent-rewind 2
-  agent-rewind fork 2 -- codex "use a different approach"
+  agent-rewind r1s2
+  agent-rewind fork r1s2 -- codex "use a different approach"
 `
 
 type env struct {

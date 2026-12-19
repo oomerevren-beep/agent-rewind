@@ -23,7 +23,7 @@ Or wrap another command, optionally choosing a polling interval and display name
 agent-rewind run --interval 500ms --name "auth attempt" -- codex "add authentication"
 ```
 
-Use `--` to separate agent-rewind flags from the command and its arguments. The default poll interval is one second. A file change that begins and ends between polls may not appear as a step.
+Use `--` to separate agent-rewind flags from the command and its arguments. The default poll interval is one second. A file change that begins and ends between polls may not appear as a step. Note that a wrapped child's stdout is piped through agent-rewind, which limits full-screen agent UIs — script/headless modes are recommended (see [Verified agent examples](#verified-agent-examples) below).
 
 ## 3. Review the timeline
 
