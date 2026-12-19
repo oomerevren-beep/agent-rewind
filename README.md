@@ -62,6 +62,9 @@ go install github.com/oomerevren-beep/agent-rewind@latest
 
 ## Try a local demo
 
+For a guided five-minute exercise with a restore preview and a feedback form,
+see [Try agent-rewind](docs/TRY-IT.md).
+
 From a clone of this repository, run the demo below with Go 1.26+ installed.
 It builds the tool and a fake agent in a temporary workspace. No agent account
 or API key is needed.

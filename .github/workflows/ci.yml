@@ -25,6 +25,14 @@ jobs:
         run: go test ./internal/...
       - name: Test (end-to-end)
         run: go test ./tests/ -count=1 -timeout 180s
+      - name: Smoke test guided demo (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/try-demo.ps1
+      - name: Smoke test guided demo (Unix)
+        if: runner.os != 'Windows'
+        shell: sh
+        run: sh scripts/try-demo.sh
 
   lint:
     runs-on: ubuntu-latest

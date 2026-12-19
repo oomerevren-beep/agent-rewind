@@ -1,0 +1,38 @@
+name: Trial feedback
+description: Share what happened when you tried agent-rewind.
+title: "[Trial] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying agent-rewind. Please leave out credentials, private source,
+        logs and workspace paths. A short report is useful even if setup failed.
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: How far did you get?
+      options:
+        - Could not install or start
+        - Recorded a run
+        - Previewed a restore
+        - Restored or forked a workspace
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Version and operating system
+      description: For example, v0.2.2 on Windows 11. No personal details needed.
+  - type: textarea
+    id: experience
+    attributes:
+      label: What did you try and what happened?
+      description: Describe the steps, expected result and any confusing behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: improvement
+    attributes:
+      label: What would make it more useful?
+      description: Optional. A single suggestion is enough.
