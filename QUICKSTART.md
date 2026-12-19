@@ -61,11 +61,13 @@ Every actual restore saves the current eligible workspace state as an auto-backu
 
 ## 5. Fork from a step
 
+Use the step's displayed address from the timeline (`r<N>s<M>`), because the restore in step 4 created a backup run — and a bare number like `2` always addresses the *latest* run, which is now that backup:
+
 ```sh
-agent-rewind fork 2 -- codex "try a different implementation"
+agent-rewind fork r1s2 -- codex "try a different implementation"
 ```
 
-This restores to step 2 (saving the current state as a backup) and starts the new command from that state.
+This restores the workspace to step 2 of run r1 (saving the current state as a backup) and starts the new command from that state. Note what fork does and does not carry over: the **file state** is restored and a **new agent command** is started; the agent's conversation history is not restored — resuming the same conversation depends on the agent integration.
 
 ## Optional: interactive picker and sharing
 

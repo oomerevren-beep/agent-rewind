@@ -96,6 +96,29 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 	}
 	defer logF.Close()
 
+	// Recording health during the run: poll-tick capture/save failures must
+	// never vanish silently. The first failure of an episode warns on
+	// stderr, a later success reports recovery, and any failure marks the
+	// run incomplete so the gap stays visible in the persisted record.
+	// All of this is only touched under mu (poll loop and final capture).
+	recordFailures := 0
+	consecutiveFailures := 0
+	recordingIncomplete := false
+	noteFailure := func(kind string, err error) {
+		recordFailures++
+		consecutiveFailures++
+		recordingIncomplete = true
+		if consecutiveFailures == 1 {
+			fmt.Fprintf(opts.Stderr, "[agent-rewind] warning: %s failed: %v — recording continues, but this window may be missing from the step record\n", kind, err)
+		}
+	}
+	noteSuccess := func() {
+		if consecutiveFailures > 0 {
+			fmt.Fprintf(opts.Stderr, "[agent-rewind] recording recovered after %d failed attempt(s)\n", consecutiveFailures)
+			consecutiveFailures = 0
+		}
+	}
+
 	fmt.Fprintf(opts.Stderr, "[agent-rewind] run %s: %s (recording to .rewind/runs/%s/)\n",
 		run.ID, strings.Join(command, " "), run.ID)
 
@@ -119,18 +142,30 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 			case <-ticker.C:
 				mu.Lock()
 				cur, cerr := snapshot.Capture(root, st, &last)
-				if cerr == nil {
-					if d := snapshot.Diff(last, cur); !d.Empty() {
-						idx := len(run.Steps) + 1
-						run.Steps = append(run.Steps, session.Step{
-							RunID: run.ID, Index: idx, CreatedAt: time.Now(),
-							Added: d.Added, Modified: d.Modified, Deleted: d.Deleted,
-							Manifest: cur,
-						})
-						last = cur
-						_ = session.SaveRun(rwDir, run) // persist each step as the run proceeds
-						fmt.Fprintf(opts.Stderr, "[agent-rewind] step %d: %s\n", idx, summarize(d))
+				if cerr != nil {
+					noteFailure("snapshot capture", cerr)
+					mu.Unlock()
+					continue
+				}
+				if d := snapshot.Diff(last, cur); !d.Empty() {
+					idx := len(run.Steps) + 1
+					run.Steps = append(run.Steps, session.Step{
+						RunID: run.ID, Index: idx, CreatedAt: time.Now(),
+						Added: d.Added, Modified: d.Modified, Deleted: d.Deleted,
+						Manifest: cur,
+					})
+					last = cur
+					// Persist each step as the run proceeds; a failed save
+					// warns and marks the run incomplete (later saves and
+					// the final save still persist every step in memory).
+					if serr := session.SaveRun(rwDir, run); serr != nil {
+						noteFailure("step record save", serr)
+					} else {
+						noteSuccess()
 					}
+					fmt.Fprintf(opts.Stderr, "[agent-rewind] step %d: %s\n", idx, summarize(d))
+				} else {
+					noteSuccess()
 				}
 				mu.Unlock()
 			}
@@ -168,17 +203,25 @@ func ExecuteRun(root, rwDir string, st *store.Store, command []string, opts RunO
 
 	run.FinishedAt = time.Now()
 	run.ExitCode = exitCode
+	if ferr != nil {
+		recordingIncomplete = true
+	}
+	run.Incomplete = recordingIncomplete
 	if err := session.SaveRun(rwDir, run); err != nil {
 		return run, exitCode, err
 	}
 	// A failed final capture must not vanish silently: changes after the
 	// last poll were not recorded, so say so explicitly (the run record
-	// above is still saved). Poll-tick capture failures stay best-effort —
-	// the next tick, or this final one, retries.
+	// above is still saved, marked incomplete). Poll-tick failures warn at
+	// the first failure of an episode, report recovery, and likewise mark
+	// the run incomplete — never swallowed.
 	if ferr != nil {
 		return run, exitCode, fmt.Errorf("final snapshot capture failed for run %s; changes after the last successful poll were not recorded: %w", run.ID, ferr)
 	}
 	fmt.Fprintf(opts.Stderr, "[agent-rewind] done: %d step(s), exit %d. Rewind with: agent-rewind %d (baseline) .. agent-rewind %d (final), or `agent-rewind timeline`.\n",
 		len(run.Steps), exitCode, 1, len(run.Steps))
+	if recordingIncomplete {
+		fmt.Fprintf(opts.Stderr, "[agent-rewind] warning: recording incomplete (%d failed capture/save attempt(s)); affected steps may be merged or missing detail\n", recordFailures)
+	}
 	return run, exitCode, nil
 }

@@ -5,6 +5,29 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely.
 Bundle format versions and compatibility guarantees are in
 [RELEASE_AND_COMPATIBILITY.md](RELEASE_AND_COMPATIBILITY.md).
 
+## v0.2.1
+
+### Fixed
+
+- Recording failures are no longer silent: a failed poll-tick snapshot
+  capture or per-step record save during `agent-rewind run` now warns on
+  stderr (first failure of an episode, plus a recovery notice when
+  recording resumes), marks the run `incomplete` in its persisted record,
+  and repeats the warning in the final `done` line. Previously such
+  failures were skipped without any signal, so a run could look complete
+  while steps were missing.
+- QUICKSTART fork example corrected: after a restore, the newest run is
+  the automatic backup, so a bare step number addresses that run, not the
+  original agent run. The guide now forks via the displayed `r<N>s<M>`
+  address.
+
+### Changed
+
+- Documentation honesty pass: GitHub and README wording no longer claim
+  every file change is recorded (polling can miss changes that begin and
+  end between polls), and `PERFORMANCE_BASELINE.md` now carries measured
+  numbers (Go 1.26.4, `-count=3` medians) instead of pending placeholders.
+
 ## v0.2.0
 
 The FVP (First Viable Product) candidate: the core record → review →
