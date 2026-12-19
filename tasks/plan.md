@@ -420,7 +420,7 @@ koşuları; kullanım iddiası → bilinçli olarak zayıf tutuldu (dış refera
 
 ## Durum
 
-- 19 Aralık yeni başvurular — [Lists Open Source #71](https://github.com/Sofyan232/lists-opensource/issues/71) önerisi gönderildi. [Awesome CLI Coding Agents #871](https://github.com/bradAGI/awesome-cli-coding-agents/pull/871) taslak PR olarak açıldı. [FindOpenSources](https://findopensources.com/submit/e79ff064d273e67c61ccf78d) otomatik kontrolü geçici hata verdi ve bir kez yeniden denendi. Bu kayıtlar bağımsız kullanıcı denemesi değildir.
+- 19 Aralık yeni başvurular — [Lists Open Source #71](https://github.com/Sofyan232/lists-opensource/issues/71) önerisi gönderildi. [Awesome CLI Coding Agents #871](https://github.com/bradAGI/awesome-cli-coding-agents/pull/871) taslak PR olarak açıldı. [FindOpenSources](https://findopensources.com/submit/e79ff064d273e67c61ccf78d) otomatik kontrolü yeniden denemede de tamamlanamadı; listeleme yayımlanmadı. Bu kayıtlar bağımsız kullanıcı denemesi değildir.
 
 - 19 Aralık yeni kanallar — [Go Packages](https://pkg.go.dev/github.com/oomerevren-beep/agent-rewind) v0.2.2 dizine eklendi. [ToolIndex #310](https://github.com/OpenRootdev/toolindex/issues/310) üzerinden CLI listeleme incelemeye gönderildi, henüz kabul edilmedi. DEV Community kaydı e-posta doğrulaması bekliyor ve makale yayımlanmadı. Taslak `tasks/devto-draft.md` içinde. Bu işlemler bağımsız kullanıcı denemesi sayılmaz.
 
