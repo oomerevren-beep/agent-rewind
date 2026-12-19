@@ -86,8 +86,10 @@ func TestGetRejectsInvalidHash(t *testing.T) {
 
 // Invariant: PutFile's returned hash must always address the exact bytes it
 // stored, even if the source file changes while it is being ingested. A
-// two-pass hash-then-copy implementation breaks this when the file mutates
-// between passes (blob content != its hash).
+// naive two-pass hash-then-copy breaks this when the file mutates between
+// passes (blob content != its hash); PutFile's miss path therefore stores
+// under the spool pass's own hash, and its fast path only returns hashes
+// whose blobs already exist (bytes match by construction).
 func TestPutFileHashMatchesStoredBytesUnderConcurrentEdit(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "live.bin")
@@ -130,5 +132,56 @@ func TestPutFile(t *testing.T) {
 	got, _ := s.Get(h)
 	if string(got) != "file-content" {
 		t.Fatalf("got %q", got)
+	}
+}
+
+// The steady-state fast path must be a pure hit: re-ingesting unchanged
+// content returns the same hash without rewriting the blob or leaving
+// temp spool files behind in the store.
+func TestPutFileHitLeavesStoreUntouched(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "a.txt")
+	if err := os.WriteFile(src, []byte("already stored"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := New(filepath.Join(dir, "store"))
+	h1, err := s.PutFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blob := s.blobPath(h1)
+	before, err := os.Stat(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2, err := s.PutFile(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h1 != h2 {
+		t.Fatalf("hash drifted between ingests: %s vs %s", h1, h2)
+	}
+	after, err := os.Stat(blob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !after.ModTime().Equal(before.ModTime()) || after.Size() != before.Size() {
+		t.Fatalf("blob was rewritten on a hit path (before %v/%d, after %v/%d)",
+			before.ModTime(), before.Size(), after.ModTime(), after.Size())
+	}
+	count := 0
+	if err := filepath.Walk(s.Dir, func(p string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			count++
+			if strings.HasPrefix(filepath.Base(p), ".put-") {
+				t.Fatalf("temp spool file left behind: %s", p)
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count != 1 {
+		t.Fatalf("want exactly 1 blob after hit-path re-ingest, got %d files", count)
 	}
 }
