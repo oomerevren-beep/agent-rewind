@@ -14,6 +14,10 @@
 
 It is agent-agnostic: wrap `claude`, `codex`, `aider`, a shell script, anything.
 
+![Terminal demo: record an agent run, preview the restore plan, rewind to the last good step, then fork with a different command](docs/demo.gif)
+
+*48-second terminal demo (re-recordable — see [docs/demo](docs/demo/README.md)); the "agent" is a script, any CLI agent wraps the same way.*
+
 Honest limits: polling is not filesystem watching — a change that begins and ends entirely between two polls may not appear as a step, and in very large trees a capture can take longer than the requested interval (see [PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md)). If recording hits an error mid-run (for example a disk write failure), the run warns on stderr and is marked incomplete instead of passing silently.
 
 ```text

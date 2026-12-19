@@ -118,24 +118,26 @@ v0.2.1 (P0 fix) yayınlanmış **veya** erteleme gerekçesi buraya yazılmış.
 
 Çıktı: Ziyaretçi ilk 60 saniyede aracın neden yararlı olduğunu anlar.
 
-- [ ] **T6 Terminal demosu (30–60 sn)**
+- [x] **T6 Terminal demosu (30–60 sn)**
   - Senaryo: hatalı ajan değişikliği → restore planı → rewind → fork ile farklı komut.
   - Fork ayrımı demoda görünür: dosya durumu geri yüklenir, **yeni komut başlatılır**,
     konuşma geçmişi entegrasyona bağlıdır.
   - Yeni komut başlatılamazsa çalışma alanının hangi durumda kaldığını gösteren test + kullanıcı mesajı.
   - Demo README'nin üst kısmına eklenir. Doğrulama: demo bağlantısı gerçekten açılır/çalışır,
     yanlış bilgi içermez.
-- [ ] **T7 İki doğrulanmış ajan örneği**
+- [x] **T7 İki doğrulanmış ajan örneği**
   - Biri **Codex** (`codex exec` — script tabanlı, piped stdout sınırı yok), diğeri ikinci bir CLI ajan.
   - Her biri çalıştığı haliyle `QUICKSTART.md`'de kısa bölümle belgelenir (komut + beklenen çıktı).
   - Doğrulama: her iki örnek temiz koşuda aynen çalışır.
-- [ ] **T8 Topics ve kısa açıklama denetimi**
+- [x] **T8 Topics ve kısa açıklama denetimi**
   - Mevcut topics gözden geçirilir (ör. `checkpoint`, `restore` adayları ile `time-travel`
     kalabalığının dürüstlüğü); nihai liste + gerekçe buraya yazılır.
   - Doğrulama: `gh repo view --json repositoryTopics`.
 
 **Kapı (Faz 2 sonu):** Demo yayında ve oynatılabilir; iki ajan örneği doğrulanmış;
 ziyaretçi 60 saniyede loop'u anlıyor.
+→ Durum (19 Ara): demo README üstünde yayında (48 sn), iki ajan örneği doğrulandı,
+topics denetlendi. Faz 2 kapısı kapandı.
 
 ## Faz 3 — 23–25 Aralık: Gerçek kullanıcılarla çalış
 
@@ -281,6 +283,28 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
   50458501753 SUCCESS, asset'ler doğrulandı (darwin/linux/windows amd64+arm64
   binary'leri ve .sha256 dosyaları). Repo description değişikliği de canlıda
   doğrulandı (T3). Faz 1 kapısı kapandı.
+- T6 fork-fail (19 Ara): başlatılamayan komut artık `errLaunchFailed` olarak
+  yüzeyde (kayıt exit=127, CLI exit=2 — COMMAND_REFERENCE sözleşmesiyle hizalı);
+  fork mesajı workspace'in fork adımında kaldığını + auto-backup'ı söyler.
+  Unit `TestExecuteRunCommandThatCannotStart` ve integration
+  `TestForkWithUnstartableCommandLeavesWorkspaceAtForkStep` RED→GREEN.
+  Ek: CLI help tagline'ı "time machine" → "local checkpoints" olarak hizalandı.
+- T6 demo (19 Ara): asciinema 2.4 + agg 1.9 (ffmpeg) ile WSL'de kaydedildi;
+  48 sn / 393 KB GIF (`docs/demo.gif`) + `docs/demo.cast` + `docs/demo/`
+  yeniden-kayıt scriptleri. Kare kare görsel doğrulama yapıldı: run → timeline
+  → plan → rewind → fork akışı temiz (cast proje dışına alındıktan sonra
+  timeline'da kayıt gürültüsü yok). README üst kısmına gömüldü.
+- T7 (19 Ara): Codex `codex exec --skip-git-repo-check --approve-for-me`
+  doğrulandı (step 2 `~calc.py`, `add(2,3)=5`; varsayılan read-only sandbox
+  notuyla — QUICKSTART'ta belgelendi). İkinci ajan OpenCode:
+  `opencode run --auto` doğrulandı (step 2, `add(2,3)=5`). Claude/Gemini npm
+  kurulumları bu makinede bozuk olduğundan denenmedi; belgelenen iki örnek de
+  yalnızca gerçekten koşulan biçimlerdir.
+- T8 (19 Ara): topics'a `checkpoint` eklendi. Nihai liste: ai-agents, cli,
+  coding-agent, developer-tools, golang, time-travel, checkpoint. Gerekçe:
+  `checkpoint` kullanıcıların aradığı isim ve yeni konumlandırma dili;
+  `time-travel` topic-sayfası keşfi için tutuldu (metinsel konumlandırma
+  artık "time machine" ifadesine dayanmıyor).
 - (Görevler tamamlandıkça koşu kanıtları buraya işlenecek: test çıktıları, sürüm bağlantıları,
   deneme sayıları, issue/PR bağlantıları, traffic kayıtları.)
 
@@ -288,4 +312,5 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
 
 - [x] Plan yazıldı (19 Ara 2026) — uygulama kullanıcı onayıyla Faz 1'den başlar.
 - [x] Faz 1 (T1–T5) uygulandı ve v0.2.1 yayınlandı (19 Ara 2026, PR #9).
-- [ ] Faz 2-6 görevleri (yerel çalışma listesi repodaki `todo.md`)
+- [x] Faz 2 (T6–T8) tamamlandı (19 Ara 2026).
+- [ ] Faz 3-6 görevleri (yerel çalışma listesi repodaki `todo.md`)
