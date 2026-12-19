@@ -186,9 +186,11 @@ alternatif koşulla karşılanmış sayılır; deneme hedefi Faz 6 değerlendirm
   - Doğrulama: release sayfası + issue bağlantıları Evidence'e işlenir.
 
 **Kapı (Faz 4 sonu):** Yeni sürüm yayında, release notlarında geri bildirim kökeni görünür.
-→ Durum (19 Ara): v0.2.2 bu PR'ın merge + tag'i ile yayınlanıyor. Dış geri bildirim henüz
-gelmediği için düzeltmeler bakımcı doğrulama bulgusu olarak etiketlendi (uydurma
-kullanıcı geri bildirimi yok); ilk geri bildirimler geldikçe T10 sayacı Faz 5/6'da ölçülür.
+→ Durum (19 Ara): **v0.2.2 yayınlandı** — PR #17 merge (e95f1da), tag `v0.2.2`,
+release run 50462589378 SUCCESS, 5 platform asset + checksum doğrulandı,
+`latestRelease = v0.2.2`. Dış geri bildirim henüz gelmediği için düzeltmeler
+bakımcı doğrulama bulgusu olarak etiketlendi (uydurma kullanıcı geri bildirimi yok);
+ilk geri bildirimler geldikçe T10 sayacı Faz 5/6'da ölçülür. Faz 4 kapısı kapandı.
 
 ## Faz 5 — 29–30 Aralık: Bakımcı kanıtlarını düzenle
 
@@ -348,7 +350,8 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
   `TestPutFileHashMatchesStoredBytesUnderConcurrentEdit`,
   `TestPutFileHitLeavesStoreUntouched` (yeni). Ayrıntı + varyans uyarısı
   `PERFORMANCE_BASELINE.md` "After the hash-first fast path" bölümünde.
-- T12 (19 Ara): v0.2.2 (bu PR + tag; CHANGELOG girdisi dahil). Açılan küçük,
+- T12 (19 Ara): v0.2.2 yayınlandı (PR #17 merge e95f1da; tag `v0.2.2`; release run
+  50462589378 SUCCESS; CHANGELOG girdisi dahil). Açılan küçük,
   doğrulanabilir işler: #14 shell completions (good first issue + enhancement),
   #15 PTY araştırma spike'ı (question + help wanted, uygulama taahhüdü yok),
   #16 Windows yetki-reddi capture testi (good first issue).
