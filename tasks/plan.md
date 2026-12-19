@@ -112,7 +112,7 @@ seçenekleri. Bu yüzden "AI agent time machine" tek başına kalıcı farklıla
 
 **Kapı (Faz 1 sonu):** `go test ./...` + `go vet ./...` yeşil; T1 regresyon testi yeşil;
 v0.2.1 (P0 fix) yayınlanmış **veya** erteleme gerekçesi buraya yazılmış.
-→ Durum (19 Ara): test/vet yeşil, T1–T5 tamam; v0.2.1 bu çalışmanın PR'ı merge edilince tag'lenip yayınlanacak.
+→ Durum (19 Ara): test/vet yeşil, T1–T5 tamam; **v0.2.1 yayınlandı** — PR #9 merge (b9f2021), tag `v0.2.1`, release workflow başarılı (run 50458501753; 5 platform binary + checksum asset'leri yayında). Faz 1 kapısı kapandı.
 
 ## Faz 2 — 21–22 Aralık: İlk izlenimi güçlendir
 
@@ -275,14 +275,17 @@ Kullanıcıya ait önceki açık iş ("F7 Gmail/sosyal tanıtım") Faz 3 / T9 i�
 - T5 (19 Ara): `PERFORMANCE_BASELINE.md` Go 1.26.0+ ile hizalandı, "toolchain yok"
   iddiası kalktı; `PROJECT_REVIEW_AND_ROADMAP.md`'ye tarihsel kayıt + güncel plan
   işaretçisi eklendi.
-- Faz 1 kapısı (19 Ara, yerel): `go vet ./...` temiz; `go test ./...` tüm paketler
-  yeşil (cli/snapshot/store/session/tests). v0.2.1: merge sonrası tag + release
-  workflow kanıtı kapanışta eklenecek.
+- Faz 1 kapısı (19 Ara): `go vet ./...` temiz; `go test ./...` tüm paketler yeşil
+  (yerel + PR #9 CI: 3 OS test, lint, min-Go, CodeQL — hepsi SUCCESS). v0.2.1
+  yayınlandı: PR #9 merge commit b9f2021, annotated tag `v0.2.1`, release run
+  50458501753 SUCCESS, asset'ler doğrulandı (darwin/linux/windows amd64+arm64
+  binary'leri ve .sha256 dosyaları). Repo description değişikliği de canlıda
+  doğrulandı (T3). Faz 1 kapısı kapandı.
 - (Görevler tamamlandıkça koşu kanıtları buraya işlenecek: test çıktıları, sürüm bağlantıları,
   deneme sayıları, issue/PR bağlantıları, traffic kayıtları.)
 
 ## Durum
 
 - [x] Plan yazıldı (19 Ara 2026) — uygulama kullanıcı onayıyla Faz 1'den başlar.
-- [x] Faz 1 (T1–T5) uygulandı (19 Ara 2026); v0.2.1 yayını PR merge + tag ile.
+- [x] Faz 1 (T1–T5) uygulandı ve v0.2.1 yayınlandı (19 Ara 2026, PR #9).
 - [ ] Faz 2-6 görevleri (yerel çalışma listesi repodaki `todo.md`)
