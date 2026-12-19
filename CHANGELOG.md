@@ -5,6 +5,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/) loosely.
 Bundle format versions and compatibility guarantees are in
 [RELEASE_AND_COMPATIBILITY.md](RELEASE_AND_COMPATIBILITY.md).
 
+## v0.2.2
+
+### Fixed
+
+- Commands that cannot be started (e.g. executable not found) are now
+  reported as launch failures (the CLI exits 2, per the documented exit
+  contract; the attempt is recorded with exit code 127) instead of being
+  disguised as a completed run with exit 1. `fork` additionally states
+  that the workspace remains restored to the fork step and that the
+  pre-fork state is preserved in the auto-backup run.
+- `--help` examples now show fork addresses as `r1s2`: bare step numbers
+  address the latest run, which after a restore is the auto-backup run,
+  so the old `fork 2` example failed when followed literally.
+
+### Performance
+
+- Steady-state snapshot capture is faster: `PutFile` hashes first and
+  skips the temporary-file spool when the blob is already stored (the
+  common polling case). Same-host `-count=3` medians: 1000×4 KiB
+  2.93 s → 1.19 s, 100×64 KiB 858 ms → 79 ms, 256×256 KiB 1.65 s → 272 ms
+  (see `PERFORMANCE_BASELINE.md`). Hashing every file on every capture is
+  unchanged by design, and regression tests cover the same-size/
+  same-mtime detection and stored-bytes invariants.
+
+### Changed
+
+- CLI help tagline aligned with the checkpoint positioning ("local
+  checkpoints for coding agents").
+
 ## v0.2.1
 
 ### Fixed

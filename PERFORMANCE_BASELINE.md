@@ -29,8 +29,21 @@ Baseline run notes (2026-12-19):
 
 - Run-to-run spread on this shared host is large (e.g. mixed profile 0.67–4.08 s). Treat these medians as an order-of-magnitude baseline; reproduce on a quiet host before gating regressions on wall-clock. Raw output of this run was retained with the working notes (`agent-rewind-benchmark-20261219.txt`); re-running the command above reproduces the protocol.
 - The many-small median capture (~2.9 s) exceeds the default 1 s poll interval: with many-file trees the effective cadence is capture-bound, and `--interval` is a requested minimum cadence, not a guaranteed one.
-- Allocation profile is dominated by per-file overhead on many-small trees (~38 MB/op and ~45.8k allocs/op for 4 MiB of file data). This is consistent with the per-file temporary write in `PutFile` before deduplication, but these benchmarks measure wall time + allocations only; a CPU vs disk-I/O split has not been measured yet, so no optimization is claimed from this alone.
+- Allocation profile is dominated by per-file overhead on many-small trees (~38 MB/op and ~45.8k allocs/op for 4 MiB of file data). This was consistent with the per-file temporary write in `PutFile` before deduplication; the hash-first fast path below removes the spool write for already-stored content. These benchmarks measure wall time + allocations only; a CPU vs disk-I/O split has not been measured directly.
 - Store growth is 0 B/op in every profile: re-capturing an unchanged, already-seeded tree adds nothing to the content-addressed store.
+
+## After the hash-first fast path (2026-12-19, same host/protocol)
+
+`store.PutFile` now hashes first and returns immediately when the blob already exists, skipping the temp-file spool on steady-state re-captures (the miss path still spool-copies and stores under the copied stream's hash — see the invariant test `TestPutFileHashMatchesStoredBytesUnderConcurrentEdit`). Re-measured `-count=3` on the same machine (Windows/amd64, i5-12450HX, Go 1.26.4); medians vs the baseline above:
+
+| Profile | Before (median) | After (median, range) | After MB/s | After allocs/op | Store growth |
+|---|---:|---:|---:|---:|---:|
+| 1000 x 4 KiB | 2.93 s | 1.19 s (0.84–2.29 s) | 3.46 | 29,709 | 0 |
+| 10 x 1 MiB | 95.3 ms | 19.9 ms (19.9–33.4 ms) | 526.20 | 423 | 0 |
+| 100 x 64 KiB | 858 ms | 79.3 ms (74.4–116 ms) | 82.68 | 3,156 | 0 |
+| 256 x 256 KiB | 1.65 s | 272 ms (236–280 ms) | 246.86 | 7,713 | 0 |
+
+Steady-state capture is roughly 2.5–11× faster by median on this host, with the largest gains where temp-file writes dominated. Caveats unchanged: this is a shared developer machine (before/after runs were hours apart under different load, and the many-small after-run still shows a 2.29 s outlier), so treat the ratios as directional, not a controlled A/B. Correctness guards: `TestCaptureDetectsSameSizeSameMtimeChange` (detection is not traded away) and `TestPutFileHashMatchesStoredBytesUnderConcurrentEdit` (returned hash always matches stored bytes) both pass. Hashing every file on every capture remains the deliberate design (see the `Capture` doc comment); this change only removes spool writes for content already in the store. Raw output retained with the working notes (`agent-rewind-benchmark-after-20261219.txt`).
 
 ## Regression comparison
 
