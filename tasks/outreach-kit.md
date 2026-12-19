@@ -10,11 +10,13 @@ invite list lives with the user.
 
 | Channel | Status | Evidence / next step |
 |---|---|---|
+| r/SideProject | Published 2026-12-19 | [Project post](https://www.reddit.com/r/SideProject/comments/1yomhba/agentrewind_local_checkpoints_for_coding_agents/) — requested feedback on setup and restore workflow. |
+| r/ChatGPTCoding | Published 2026-12-19 | [Weekly Project Feedback comment](https://www.reddit.com/r/ChatGPTCoding/comments/1ykj90m/comment/19ucvzfsokqps/) — requested a demo and feedback on the restore preview. |
 | GitHub Discussions (own repo) | ✅ Published | Enabled + "Show and tell" post: https://github.com/oomerevren-beep/agent-rewind/discussions/12 |
 | awesome-codex-cli (RoggeOhta) listing | ⏳ PR open | https://github.com/RoggeOhta/awesome-codex-cli/pull/825 — maintainer decision pending |
 | awesome-claude-code (hesreallyhim) | 📅 Eligible 2026-12-30 | Ground rule: ≥14 days since first commit (2026-12-16) + active dev, or ≥100 stars. Submissions are **human-only via web UI form** (no PR, no gh CLI) — user submits on/after 2026-12-30 using the description draft below |
 | Hacker News (Show HN) | Account created, posting restricted | Account `oomerevren` created 2026-12-19 via headed browser. Show HN is temporarily restricted for new accounts (showlim notice) and plain link submission was rejected for the new account ("isn't able to submit this site"). Submit later once the account is established — do not force it. Text below |
-| Reddit (r/ClaudeAI, r/golang) | Blocked (CAPTCHA + Google rejection) | Email signup is behind reCAPTCHA (not solved). Google SSO sign-in was rejected by Google at the identifier step (automation signals). Needs the maintainer's own browser session |
+| Reddit (r/ClaudeAI, r/golang) | Earlier signup blocked | Earlier signup hit reCAPTCHA and Google rejection. An existing Reddit session was later available for the two contributions above. |
 | X | Blocked (needs Gmail access) | Email signup needs a verification code from Gmail; Google sign-in rejects this automation. Needs own session |
 | Personal invites (10–15) | Templates ready, sending blocked | Gmail sending hits the same Google automation rejection, and the 10–15 person list is still with the maintainer. Templates below |
 

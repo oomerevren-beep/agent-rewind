@@ -420,6 +420,8 @@ koşuları; kullanım iddiası → bilinçli olarak zayıf tutuldu (dış refera
 
 ## Durum
 
+- 19 Aralık paylaşım kaydı — [r/SideProject gönderisi](https://www.reddit.com/r/SideProject/comments/1yomhba/agentrewind_local_checkpoints_for_coding_agents/) ve [r/ChatGPTCoding haftalık geri bildirim yorumu](https://www.reddit.com/r/ChatGPTCoding/comments/1ykj90m/comment/19ucvzfsokqps/) yayımlandı. İki paylaşımda da demo ve restore akışı için deneme istendi. Gönderim anında doğrulanmış bağımsız deneme veya dış kaynaklı hata bildirimi yoktu. GitHub tartışması #12 hâlâ yanıtsızdı. Deneme sayısına yalnızca gerçekten çalıştırdığını bildiren bağımsız kişiler eklenmeli.
+
 - [x] Plan yazıldı (19 Ara 2026) — uygulama kullanıcı onayıyla Faz 1'den başlar.
 - [x] Faz 1 (T1–T5) uygulandı ve v0.2.1 yayınlandı (19 Ara 2026, PR #9).
 - [x] Faz 2 (T6–T8) tamamlandı (19 Ara 2026).
