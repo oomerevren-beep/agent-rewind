@@ -420,6 +420,8 @@ koşuları; kullanım iddiası → bilinçli olarak zayıf tutuldu (dış refera
 
 ## Durum
 
+- 19 Aralık yeni kanallar — [Go Packages](https://pkg.go.dev/github.com/oomerevren-beep/agent-rewind) v0.2.2 dizine eklendi. [ToolIndex #310](https://github.com/OpenRootdev/toolindex/issues/310) üzerinden CLI listeleme incelemeye gönderildi, henüz kabul edilmedi. DEV Community kaydı e-posta doğrulaması bekliyor ve makale yayımlanmadı. Taslak `tasks/devto-draft.md` içinde. Bu işlemler bağımsız kullanıcı denemesi sayılmaz.
+
 - 19 Aralık paylaşım kaydı — [r/SideProject gönderisi](https://www.reddit.com/r/SideProject/comments/1yomhba/agentrewind_local_checkpoints_for_coding_agents/) ve [r/ChatGPTCoding haftalık geri bildirim yorumu](https://www.reddit.com/r/ChatGPTCoding/comments/1ykj90m/comment/19ucvzfsokqps/) yayımlandı. İki paylaşımda da demo ve restore akışı için deneme istendi. Gönderim anında doğrulanmış bağımsız deneme veya dış kaynaklı hata bildirimi yoktu. GitHub tartışması #12 hâlâ yanıtsızdı. Deneme sayısına yalnızca gerçekten çalıştırdığını bildiren bağımsız kişiler eklenmeli.
 
 - [x] Plan yazıldı (19 Ara 2026) — uygulama kullanıcı onayıyla Faz 1'den başlar.

@@ -10,6 +10,9 @@ invite list lives with the user.
 
 | Channel | Status | Evidence / next step |
 |---|---|---|
+| Go Packages | Indexed v0.2.2 | [Package documentation](https://pkg.go.dev/github.com/oomerevren-beep/agent-rewind) — requested indexing through the official package page. |
+| ToolIndex | Review requested | [Submission #310](https://github.com/OpenRootdev/toolindex/issues/310) — public CLI listing request is open; approval and publication are pending. |
+| DEV Community | Email confirmation pending | Account registration reached the confirmation screen. Article draft in `tasks/devto-draft.md`; no article published. |
 | r/SideProject | Published 2026-12-19 | [Project post](https://www.reddit.com/r/SideProject/comments/1yomhba/agentrewind_local_checkpoints_for_coding_agents/) — requested feedback on setup and restore workflow. |
 | r/ChatGPTCoding | Published 2026-12-19 | [Weekly Project Feedback comment](https://www.reddit.com/r/ChatGPTCoding/comments/1ykj90m/comment/19ucvzfsokqps/) — requested a demo and feedback on the restore preview. |
 | GitHub Discussions (own repo) | ✅ Published | Enabled + "Show and tell" post: https://github.com/oomerevren-beep/agent-rewind/discussions/12 |
