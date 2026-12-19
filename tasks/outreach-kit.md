@@ -10,6 +10,11 @@ invite list lives with the user.
 
 | Channel | Status | Evidence / next step |
 |---|---|---|
+| FindOpenSources | Check pending | [Submission](https://findopensources.com/submit/e79ff064d273e67c61ccf78d) — initial automated check failed temporarily; one retry is in progress. |
+| Lists Open Source | Suggestion submitted | [Issue #71](https://github.com/Sofyan232/lists-opensource/issues/71) — suggested Runtime & Tooling. |
+| Awesome CLI Coding Agents | Draft PR open | [PR #871](https://github.com/bradAGI/awesome-cli-coding-agents/pull/871) — proposed Agent infrastructure entry, pending maintainer review. |
+| OpenSrc | Form checked | [Submission page](https://opensrc.studio/submit?repo=oomerevren-beep%2Fagent-rewind) estimated 55/100; its linked GitHub repository returned 404, so no issue was filed. |
+| OpenCodex | Not submitted | The form requires a human confirmation. No confirmation was made. |
 | Go Packages | Indexed v0.2.2 | [Package documentation](https://pkg.go.dev/github.com/oomerevren-beep/agent-rewind) — requested indexing through the official package page. |
 | ToolIndex | Review requested | [Submission #310](https://github.com/OpenRootdev/toolindex/issues/310) — public CLI listing request is open; approval and publication are pending. |
 | DEV Community | Email confirmation pending | Account registration reached the confirmation screen. Article draft in `tasks/devto-draft.md`; no article published. |
